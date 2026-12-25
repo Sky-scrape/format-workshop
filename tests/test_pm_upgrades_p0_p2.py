@@ -24,7 +24,7 @@ import visual_preview
 from tools import compliance_report, details_helper, render_compliance
 
 
-def _make_job(tmp_path, monkeypatch, job_id="abcdef123456", jid="ej"):
+def _make_job(tmp_path, monkeypatch, job_id="abcdef123456", jid="cjyj"):
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
     monkeypatch.setattr(app, "WORK", work)
@@ -176,11 +176,11 @@ def test_journal_export_and_import_lands_in_draft(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "DRAFT_DIR", draft_dir)
 
     client = app.app.test_client()
-    # 导出内置期刊（经济研究 ej）
-    r_exp = client.get("/journal/ej/export")
+    # 导出内置期刊（财经研究 cjyj，公开示例刊）
+    r_exp = client.get("/journal/cjyj/export")
     assert r_exp.status_code == 200
     exported = json.loads(r_exp.data.decode("utf-8"))
-    assert "journal" in exported and exported["journal"]["id"] == "ej"
+    assert "journal" in exported and exported["journal"]["id"] == "cjyj"
 
     # 修改 ID 后导入，应落入 draft_dir，不直接进正式库
     exported["journal"]["id"] = "custom_test_j"
@@ -226,7 +226,7 @@ def test_scan_anonymity_risks_detects_leaks_and_renders_html():
     # 验证只读不改字
     assert blocks[2]["text"] == "本文得到国家自然科学基金项目（72172001）资助。"
 
-    rules = app.rules_of("ej")
+    rules = app.rules_of("cjyj")
     ir = {"blocks": blocks}
     res = compliance_report.check(ir, rules)
     assert len(res.get("anonymity_risks") or []) >= 4
@@ -261,12 +261,12 @@ def test_triage_matrix_get_and_post_with_job(tmp_path, monkeypatch):
 
     r_post = client.post("/triage-matrix", data={
         "job": "abcdef123456",
-        "journals": ["ej", "mwm"],
+        "journals": ["cjyj", "tjyj"],
     })
     assert r_post.status_code == 200
     html = r_post.get_data(as_text=True)
-    assert "经济研究" in html
-    assert "管理世界" in html
+    assert "财经研究" in html
+    assert "统计研究" in html
     assert "按此刊排版" in html
 
 
@@ -319,7 +319,7 @@ def test_frontend_templates_contain_pm_upgrades(tmp_path, monkeypatch):
     assert "/journals/import" in js_page
     assert "/export" in js_page
 
-    diff_page = client.get("/job/abcdef123456/diff?to=mwm").get_data(as_text=True)
+    diff_page = client.get("/job/abcdef123456/diff?to=tjyj").get_data(as_text=True)
     assert "按此差异换刊重排" in diff_page
 
     monkeypatch.setattr(app.author_profile, "PROFILE_PATH", tmp_path / "p.json")

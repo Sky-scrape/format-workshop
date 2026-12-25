@@ -192,6 +192,10 @@ def test_save_uses_live_window_and_real_maximized(tmp_path, monkeypatch):
     fake_ctypes = types.SimpleNamespace(
         windll=types.SimpleNamespace(user32=fake_user32))
     monkeypatch.setitem(sys.modules, "ctypes", fake_ctypes)
+    import desktop_win32
+    ns = dict(vars(desktop_win32.os))
+    ns["name"] = "nt"
+    monkeypatch.setattr(desktop_win32, "os", types.SimpleNamespace(**ns))
 
     desktop.save_window_state(win)
 

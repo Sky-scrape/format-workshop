@@ -83,7 +83,7 @@ def test_batch_export_builds_multi_journal_zip_without_mutating_source_job(tmp_p
     monkeypatch.setattr(web_app, "stage_render", fake_stage_render)
 
     client = web_app.app.test_client()
-    r = client.post(f"/job/{job}/batch-export", data={"journals": ["tjyj", "jryj"]})
+    r = client.post(f"/job/{job}/batch-export", data={"journals": ["tjyj", "cjyj"]})
     assert r.status_code == 200
     assert r.mimetype == "application/zip"
 
@@ -91,11 +91,11 @@ def test_batch_export_builds_multi_journal_zip_without_mutating_source_job(tmp_p
         names = zf.namelist()
         assert any(n.endswith("导出汇总.txt") for n in names)
         assert any("统计研究" in n and n.endswith("署名稿.docx") for n in names)
-        assert any("金融研究" in n and n.endswith("署名稿.docx") for n in names)
+        assert any("财经研究" in n and n.endswith("署名稿.docx") for n in names)
         summary_name = next(n for n in names if n.endswith("导出汇总.txt"))
         summary = zf.read(summary_name).decode("utf-8")
         assert "[成功] 统计研究" in summary
-        assert "[成功] 金融研究" in summary
+        assert "[成功] 财经研究" in summary
 
     # 原任务的 meta.json 字节级未被污染
     assert (d / "meta.json").read_text(encoding="utf-8") == orig_meta_text

@@ -48,6 +48,9 @@ def _run_main(monkeypatch, *args):
 
 def test_main_no_args_launches_the_desktop_shell(monkeypatch, popen_calls, no_start):
     """无参默认 = 桌面壳：pythonw desktop.py，不起 keepalive，不碰 start()。"""
+    ns = dict(vars(app_ctl.os))
+    ns["name"] = "nt"
+    monkeypatch.setattr(app_ctl, "os", types.SimpleNamespace(**ns))
     rc = _run_main(monkeypatch)
 
     assert rc == 0

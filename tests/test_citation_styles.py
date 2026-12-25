@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from docx import Document
+import pytest
 
 from conftest import RULES, minimal_doc, render_into
 
@@ -116,6 +117,7 @@ def _english_doc(path):
     return path
 
 
+@pytest.mark.skipif(not (RULES / "cer.json").is_file(), reason="cer.json 不在公开仓库中")
 def test_end_to_end_apa_conversion_is_audited(tmp_path):
     src = _english_doc(tmp_path / "en.docx")
     rules = json.loads((RULES / "cer.json").read_text(encoding="utf-8"))

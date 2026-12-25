@@ -94,6 +94,9 @@ def test_confirm_box_uses_native_okcancel(monkeypatch):
     fake_ctypes = types.SimpleNamespace(
         windll=types.SimpleNamespace(user32=_User32))
     monkeypatch.setitem(sys.modules, "ctypes", fake_ctypes)
+    ns = dict(vars(desktop.os))
+    ns["name"] = "nt"
+    monkeypatch.setattr(desktop, "os", types.SimpleNamespace(**ns))
     monkeypatch.setattr(desktop, "window_title", lambda: "格式工坊")
 
     assert desktop._confirm_interrupt_box() is False

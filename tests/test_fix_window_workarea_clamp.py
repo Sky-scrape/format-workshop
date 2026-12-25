@@ -23,7 +23,7 @@ class _FakeRect:
         self.left = self.top = self.right = self.bottom = 0
 
 
-def _fake_ctypes(monkeypatch, work=None, ok=True):
+def _fake_ctypes(monkeypatch, work=None, ok=True, os_name="nt"):
     """装一个最小 ctypes 替身：SystemParametersInfoW 把工作区写进 byref 的 RECT。"""
     calls = []
 
@@ -43,6 +43,10 @@ def _fake_ctypes(monkeypatch, work=None, ok=True):
     fake.wintypes = fake_wt
     monkeypatch.setitem(sys.modules, "ctypes", fake)
     monkeypatch.setitem(sys.modules, "wintypes", fake_wt)
+    import desktop_win32
+    ns = dict(vars(desktop_win32.os))
+    ns["name"] = os_name
+    monkeypatch.setattr(desktop_win32, "os", types.SimpleNamespace(**ns))
     return calls
 
 
@@ -78,8 +82,7 @@ def test_degenerate_work_area_stays_positive(monkeypatch):
 
 
 def test_non_windows_passes_through(monkeypatch):
-    _fake_ctypes(monkeypatch, work=(1280, 760))
-    monkeypatch.setattr(desktop.os, "name", "posix")
+    _fake_ctypes(monkeypatch, work=(1280, 760), os_name="posix")
     assert desktop.fit_to_work_area(1280, 860) == (1280, 860)
 
 

@@ -43,13 +43,19 @@ def test_retry_without_a_window_reports_instead_of_raising(monkeypatch):
     assert desktop.ShellBridge().retry() == {"ok": False, "message": "窗口不存在"}
 
 
+def _fake_nt_os(orig_os, **extra):
+    ns = dict(vars(orig_os))
+    ns["name"] = "nt"
+    ns.update(extra)
+    return types.SimpleNamespace(**ns)
+
+
 def test_open_outputs_creates_and_opens_the_folder(tmp_path, monkeypatch):
     """打开日志文件夹：outputs 不存在就建，然后交给资源管理器。"""
     opened = []
     monkeypatch.setattr(desktop, "ROOT", tmp_path)
-    monkeypatch.setattr(desktop.os, "name", "nt")
-    monkeypatch.setattr(desktop.os, "startfile",
-                        lambda p: opened.append(p), raising=False)
+    monkeypatch.setattr(desktop, "os",
+                        _fake_nt_os(desktop.os, startfile=lambda p: opened.append(p)))
 
     r = desktop.ShellBridge().open_outputs()
 
@@ -61,11 +67,11 @@ def test_open_outputs_creates_and_opens_the_folder(tmp_path, monkeypatch):
 def test_open_outputs_reports_os_errors_without_raising(tmp_path, monkeypatch):
     """explorer 打不开也要给页面一句人话，不许把异常抛进 JS 里变 undefined。"""
     monkeypatch.setattr(desktop, "ROOT", tmp_path)
-    monkeypatch.setattr(desktop.os, "name", "nt")
 
     def boom(p):
         raise OSError("no explorer")
-    monkeypatch.setattr(desktop.os, "startfile", boom, raising=False)
+    monkeypatch.setattr(desktop, "os",
+                        _fake_nt_os(desktop.os, startfile=boom))
 
     r = desktop.ShellBridge().open_outputs()
     assert r["ok"] is False and "no explorer" in r["message"]
