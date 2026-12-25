@@ -99,6 +99,10 @@
         <div class="confirm-bottom">
           <input type="hidden" name="prog_token" id="progToken" value="">
           <div class="file-status" id="fileStatus"><i></i><span>等待上传 DOCX 稿件</span></div>
+          <label class="fast-track-opt" style="display:flex;align-items:center;gap:8px;font-size:var(--fs-aux);color:var(--ink2);cursor:pointer;margin:0 0 10px">
+            <input type="checkbox" name="fast_track" value="1" id="fastTrackInput">
+            <span>信息齐全时直接出稿（若缺项会自动进入下一步）</span>
+          </label>
           <button class="btn" type="submit" id="convertButton" disabled><span id="convertBtnText">开始格式转换</span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10h13M11 5l5 5-5 5"/></svg></button>
           <div class="privacy-note">全程本地处理<i class="sep"></i>改动逐条可审计<i class="sep"></i><a href="/triage-matrix" style="color:var(--accent)">多刊预体检</a></div>
         </div>

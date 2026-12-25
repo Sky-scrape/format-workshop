@@ -601,18 +601,22 @@ class ShellBridge:
             base = Path(folder)
             if direct is not None:
                 items, folder_name = direct
-                stem_dir = Path(folder_name).name or f"格式工坊-{job_id}"
+                stem_dir = Path(folder_name).name
+                if not stem_dir or stem_dir in (".", ".."):
+                    stem_dir = f"格式工坊-{job_id}"
                 target_dir = base / stem_dir
                 target_dir.mkdir(parents=True, exist_ok=True)
                 count = 0
                 for src_path, dst_name in items:
                     safe_name = Path(dst_name).name
-                    if not safe_name:
+                    if not safe_name or safe_name in (".", ".."):
                         continue
                     shutil.copy2(src_path, target_dir / safe_name)
                     count += 1
             else:
-                stem_dir = Path(zip_name).stem or f"格式工坊-{job_id}"
+                stem_dir = Path(zip_name).stem
+                if not stem_dir or stem_dir in (".", ".."):
+                    stem_dir = f"格式工坊-{job_id}"
                 target_dir = base / stem_dir
                 target_dir.mkdir(parents=True, exist_ok=True)
                 count = 0
@@ -621,7 +625,7 @@ class ShellBridge:
                         if info.is_dir():
                             continue
                         fname = Path(info.filename).name
-                        if not fname:
+                        if not fname or fname in (".", ".."):
                             continue
                         (target_dir / fname).write_bytes(zf.read(info.filename))
                         count += 1

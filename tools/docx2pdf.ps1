@@ -83,9 +83,12 @@ function Export-SingleDoc($officeApp, $inPath, $outPath, $fromPage, $toPage) {
     }
 }
 
+$origAlerts = $null
 try {
     if ($ownInstance) {
         try { $app.Visible = $false } catch { }
+    } else {
+        try { $origAlerts = $app.DisplayAlerts } catch { }
     }
     try { $app.DisplayAlerts = 0 } catch { }
 
@@ -103,7 +106,11 @@ catch {
 }
 finally {
     if ($app) {
-        if ($ownInstance) { try { $app.Quit() } catch { } }
+        if ($ownInstance) {
+            try { $app.Quit() } catch { }
+        } elseif ($null -ne $origAlerts) {
+            try { $app.DisplayAlerts = $origAlerts } catch { }
+        }
         try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app) } catch { }
     }
 }

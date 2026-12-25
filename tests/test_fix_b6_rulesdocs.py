@@ -14,7 +14,7 @@
        字号出处无 unknown 且 inferred 桶为 52。
 - F62  schema 结构图 verification 移到顶层；placement 枚举补三值并配含义。
 - F63  覆盖面计数跨文档一致：会计单列（1 本）、管理学 6 本，桶合计以实际清单为准。
-- F64  needs.md 同步 31 本：第七/八/九批入库记录与中文 24 / 英文 7 口径都在。
+- F64  needs.md 同步 32 本：第七/八/九/十批入库记录与中文 25 / 英文 7 口径都在。
 - F65  schema §3 block 类型总表覆盖规则集在用的每一个类型（含本批补的
        subtitle/doi/article_number/column_name/endnotes）。
 - READMEIT  已知限制声明重排条目为纯文本、原条目内斜体不保留。
@@ -40,7 +40,7 @@ NEEDS_MD = ROOT / "rules" / "needs.md"
 README_MD = ROOT / "README.md"
 
 # 本文件钉的是「台账 ↔ 全库磁盘状态」的一致性：coverage/gaps/needs 描述完整
-# 规则库（31 本），开源检出只有 3 本示例（README「开源边界」），文件数对不上
+# 规则库（32 本），开源检出只有 3 本示例（README「开源边界」），文件数对不上
 # 是常态不是回归——全库一致性只在本地全库环境跑，公开检出整文件跳过。
 pytestmark = pytest.mark.skipif(
     len(list(RULES.glob("*.json"))) < 10,
@@ -254,10 +254,13 @@ def test_f63_counts_agree_across_documents():
 def test_f64_needs_md_synced_to_current_library():
     t = read(NEEDS_MD)
     assert "均已凭正文 PDF 补齐，22 本" not in t, "needs.md 还停在 22 本"
-    # 第八批（2026-11-12）后 29 本；第九批（2026-11-15）管理评论、中国农村经济入库 = 31 本
-    assert "共 31 本" in t, "needs.md 没有同步到 31 本"
+    # 第八批（2026-11-12）后 29 本；第九批（2026-11-15）31 本；第十批（2026-12-02）经济学动态入库 = 32 本
+    assert "共 32 本" in t, "needs.md 没有同步到 32 本"
+    assert "中文 25 本" in t and "英文 7 本" in t, "needs.md 中英文计数未同步"
     assert "第七批" in t, "第七批入库记录缺失"
     assert "第八批" in t, "第八批入库记录缺失"
+    assert "第九批" in t, "第九批入库记录缺失"
+    assert "第十批" in t, "第十批入库记录缺失"
     assert "**管理科学学报 / 系统工程理论与实践 / 管理工程学报**" not in t
 
 

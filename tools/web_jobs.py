@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import io
+import json
 import shutil
 import time
 import traceback
@@ -230,6 +231,48 @@ def register(flask_app, app_mod):
         meta["stage"] = "details"
         meta.pop("_prog_token", None)
         app_mod.write_meta(d, meta)
+        if request.form.get("fast_track") == "1":
+            rules = app_mod.rules_of(jid) or {}
+            prefill = {}
+            try:
+                import state_db
+                ir = app_mod.read_json_safe(d / "manuscript.ir.json")
+                mkey, _mtitle = state_db.manuscript_key(ir, name)
+                if mkey:
+                    prof = state_db.load_manuscript_profile(app_mod.WORK, mkey)
+                    if isinstance(prof, dict) and isinstance(prof.get("details"), dict):
+                        prefill = {
+                            k: v
+                            for k, v in prof["details"].items()
+                            if isinstance(k, str) and isinstance(v, str) and v.strip()
+                        }
+            except Exception:  # noqa: BLE001
+                prefill = {}
+            try:
+                rows_raw = app_mod._rows_raw(d, rules, strict=True)
+                missing = app_mod.blocking_missing(rows_raw, prefill, rules)
+            except Exception:  # noqa: BLE001
+                missing = ["_check_error"]
+            if not missing:
+                def _fast_prepare():
+                    if prefill:
+                        app_mod.write_json_atomic(d / "details.json", prefill)
+                    if prog:
+                        cur_m = app_mod.read_meta(d)
+                        cur_m["_prog_token"] = prog
+                        app_mod.write_meta(d, cur_m)
+
+                try:
+                    if _prog:
+                        _prog(prog, "信息齐全，正在直接排版出稿", "3/4")
+                    app_mod.stage_render(d, jid, name, prepare=_fast_prepare)
+                    if _prog:
+                        _prog(prog, "排版与审计校验完成", "4/4", done=True)
+                    return redirect(url_for("result", job=job))
+                except Exception as exc:  # noqa: BLE001
+                    app_mod.app.logger.warning(
+                        "快轨直出回退到补录页（任务 %s）：%s", job, exc
+                    )
         if _prog:
             _prog(prog, "解析与体检完成", "4/4", done=True)
         return redirect(url_for("details", job=job))
@@ -436,33 +479,60 @@ def register(flask_app, app_mod):
             "status_label": "未知",
             "status": "unverified",
         }
-        audit_preview = {"items": [], "categories": [], "total": 0, "truncated": False}
+        audit_preview = {
+            "items": [],
+            "categories": [],
+            "total": 0,
+            "truncated": False,
+            "has_rejectable": False,
+            "hidden_rejected": [],
+        }
         jid_val = meta.get("journal") or ""
         audit_raw = (
             app_mod.read_json_safe(d / f"manuscript.{jid_val}.audit.json")
             if jid_val
             else None
         )
+        try:
+            from render_audit import REJECTABLE
+        except Exception:  # noqa: BLE001
+            REJECTABLE = set()
+        rejected_ids = set()
+        rej_raw = app_mod.read_json_safe(d / "reject.json")
+        if isinstance(rej_raw, dict) and isinstance(rej_raw.get("ids"), list):
+            rejected_ids = {str(x) for x in rej_raw["ids"] if x}
         if isinstance(audit_raw, dict) and isinstance(audit_raw.get("items"), list):
             raw_items = [it for it in audit_raw["items"] if isinstance(it, dict)]
             cat_counts = {}
             preview_rows = []
+            shown_ids = set()
+            has_rejectable = False
             for it in raw_items:
                 act = str(it.get("action") or "格式调整")
                 cat_counts[act] = cat_counts.get(act, 0) + 1
                 if len(preview_rows) < 250:
+                    item_id = str(it.get("id") or "")
+                    is_rej = bool(item_id) and (act in REJECTABLE) and bool(it.get("changed", True))
+                    if is_rej:
+                        has_rejectable = True
+                        shown_ids.add(item_id)
                     preview_rows.append({
+                        "id": item_id,
                         "action": act,
                         "kind": str(it.get("kind") or "change"),
                         "before": str(it.get("before") or "")[:140],
                         "after": str(it.get("after") or "")[:140],
                         "target": str(it.get("target") or it.get("block_type") or "")[:60],
+                        "rejectable": is_rej,
+                        "rejected": is_rej and (item_id in rejected_ids),
                     })
             audit_preview = {
                 "items": preview_rows,
                 "categories": sorted(cat_counts.items(), key=lambda kv: -kv[1])[:10],
                 "total": len(raw_items),
                 "truncated": len(raw_items) > 250,
+                "has_rejectable": has_rejectable,
+                "hidden_rejected": sorted(rejected_ids - shown_ids),
             }
         return render_template(
             "result.html",
@@ -506,6 +576,117 @@ def register(flask_app, app_mod):
                     *app_mod.explain(""), detail=traceback.format_exc()[-1500:]
                 ),
             )
+        return redirect(url_for("result", job=job))
+
+    def switch_journal(job):
+        """结果页一键换刊重排：复用源稿与已填补录数据，清空旧刊 reject.json。"""
+        if not app_mod.JOB_RE.match(job or ""):
+            abort(404)
+        d = app_mod.job_dir(job)
+        jid = (request.form.get("journal") or "").strip()
+        if not (
+            jid
+            and app_mod.JID_RE.match(jid)
+            and app_mod.journal_by_id(jid)
+            and (app_mod.RULES_DIR / f"{jid}.json").is_file()
+        ):
+            abort(400)
+        if not (d / "manuscript.docx").is_file():
+            abort(404)
+        meta = app_mod.read_meta(d)
+        if (
+            jid == meta.get("journal")
+            and meta.get("docx")
+            and (d / meta["docx"]).is_file()
+        ):
+            return redirect(url_for("result", job=job))
+
+        probe_lock = app_mod.job_lock(d.name)
+        if not probe_lock.acquire(blocking=False):
+            return app_mod.busy_page(app_mod.RenderBusy(job))
+        probe_lock.release()
+
+        original = meta.get("original", "稿件.docx")
+        if not isinstance(app_mod.read_json_safe(d / "manuscript.ir.json"), dict):
+            try:
+                app_mod.stage_parse(d, jid, original)
+            except app_mod.RenderBusy as e:
+                return app_mod.busy_page(e)
+            except app_mod.ConvertError as e:
+                return app_mod.fail_page(d, e)
+            except Exception:  # noqa: BLE001
+                return app_mod.fail_page(
+                    d,
+                    app_mod.ConvertError(
+                        *app_mod.explain(""), detail=traceback.format_exc()[-1500:]
+                    ),
+                )
+
+        rules = app_mod.rules_of(jid) or {}
+        try:
+            rows_raw = app_mod._rows_raw(d, rules, strict=True)
+        except Exception:  # noqa: BLE001
+            return app_mod.fail_page(
+                d,
+                app_mod.ConvertError(
+                    "无法核对稿件必备要件",
+                    "换刊前的体检过程出错，未开始排版。请重试；若反复出现，把下方技术细节发给开发者。",
+                    traceback.format_exc()[-1500:],
+                ),
+            )
+        saved = app_mod.read_json(d / "details.json", {}) or {}
+        if app_mod.blocking_missing(rows_raw, saved, rules):
+            return redirect(url_for("details", job=job, journal=jid))
+
+        reject_path = d / "reject.json"
+        reject_backup = {"exists": False, "bytes": None}
+
+        def prepare():
+            if reject_path.is_file():
+                reject_backup["exists"] = True
+                reject_backup["bytes"] = reject_path.read_bytes()
+                reject_path.unlink(missing_ok=True)
+
+        def restore_reject():
+            if not (reject_backup["exists"] and reject_backup["bytes"] is not None):
+                return
+            lock = app_mod.job_lock(d.name)
+            if not lock.acquire(blocking=False):
+                return
+            try:
+                data = json.loads(reject_backup["bytes"].decode("utf-8"))
+                app_mod.write_json_atomic(reject_path, data)
+            except Exception:  # noqa: BLE001
+                try:
+                    reject_path.write_bytes(reject_backup["bytes"])
+                except OSError:
+                    pass
+            finally:
+                lock.release()
+
+        try:
+            app_mod.stage_render(d, jid, original, prepare=prepare)
+        except app_mod.RenderBusy as e:
+            return app_mod.busy_page(e)
+        except app_mod.ConvertError as e:
+            restore_reject()
+            return app_mod.fail_page(d, e)
+        except Exception:  # noqa: BLE001
+            restore_reject()
+            return app_mod.fail_page(
+                d,
+                app_mod.ConvertError(
+                    *app_mod.explain(""), detail=traceback.format_exc()[-1500:]
+                ),
+            )
+
+        if jid != meta.get("journal") and (d / "manuscript.docx").is_file():
+            lock = app_mod.job_lock(d.name)
+            if lock.acquire(blocking=False):
+                try:
+                    app_mod._run_preflight(d, jid)
+                finally:
+                    lock.release()
         return redirect(url_for("result", job=job))
 
     def retry(job):
@@ -1237,6 +1418,12 @@ def register(flask_app, app_mod):
         "/job/<job>/reject",
         endpoint="reject_edits",
         view_func=reject_edits,
+        methods=["POST"],
+    )
+    flask_app.add_url_rule(
+        "/job/<job>/switch_journal",
+        endpoint="switch_journal",
+        view_func=switch_journal,
         methods=["POST"],
     )
     flask_app.add_url_rule(

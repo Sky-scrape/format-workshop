@@ -14,6 +14,8 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+import uuid
 from pathlib import Path
 
 from word_com import SOFFICE
@@ -43,12 +45,15 @@ def _load_cache(out_dir: Path) -> dict:
 
 def _save_cache(out_dir: Path, cache: dict) -> None:
     p = out_dir / _CACHE_FILE
+    tmp = out_dir / f"{_CACHE_FILE}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex}.tmp"
     try:
-        tmp = p.with_suffix(".tmp")
         tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, p)
     except OSError:
-        pass
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _cache_hit(out_dir: Path, docx_path: Path, max_pages: int, prefix: str):
@@ -67,7 +72,9 @@ def _cache_hit(out_dir: Path, docx_path: Path, max_pages: int, prefix: str):
     if not isinstance(images, list) or not images:
         return None
     for name in images:
-        img_p = out_dir / str(name)
+        if not isinstance(name, str) or not name or Path(name).name != name or name in (".", ".."):
+            return None
+        img_p = out_dir / name
         if not img_p.is_file() or img_p.stat().st_size <= 0:
             return None
     return list(images), str(entry.get("message") or f"已命中缓存（前 {len(images)} 页）。")

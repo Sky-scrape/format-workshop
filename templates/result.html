@@ -64,7 +64,7 @@
 
   <section class="report-card">
     <div class="report-head"><div class="report-title"><h2>核对投稿体检与改动记录</h2><div style="display:flex;gap:14px;align-items:center"><button type="button" id="printReportBtn" style="background:none;border:0;padding:0;color:var(--ink2);font-size:var(--fs-aux);cursor:pointer">打印当前报告</button><a id="openReport" href="/job/{{ job }}/triage.html" target="_blank" rel="noopener">在新窗口打开 ↗</a></div></div><div class="tabs" role="tablist"><button class="tab on" type="button" role="tab" aria-selected="true" data-pane="triagePane" data-url="/job/{{ job }}/triage.html">投稿体检</button><button class="tab" type="button" role="tab" aria-selected="false" data-pane="auditPane" data-url="/job/{{ job }}/audit.html">审计报告<i class="sep"></i>{{ meta.audit_total }} 条</button>{% if audit_preview and audit_preview['items'] %}<button class="tab" type="button" role="tab" aria-selected="false" data-pane="auditNativePane" data-url="/job/{{ job }}/audit.html">改动速览（可筛选）</button>{% endif %}{% if has_preflight %}<button class="tab" type="button" role="tab" aria-selected="false" data-pane="preflightPane" data-url="/job/{{ job }}/preflight.html">输入稿体检</button>{% endif %}</div></div>
-    <div class="pane on" id="triagePane" role="tabpanel"><iframe src="/job/{{ job }}/triage.html" title="投稿体检报告"></iframe></div><div class="pane" id="auditPane" role="tabpanel" hidden><iframe src="/job/{{ job }}/audit.html" title="格式改动审计报告" loading="lazy"></iframe></div>{% if audit_preview and audit_preview['items'] %}<div class="pane" id="auditNativePane" role="tabpanel" hidden><div class="audit-native"><div class="audit-toolbar"><div class="audit-pills"><button type="button" class="filter-btn on" data-audit-cat="">全部 ({{ audit_preview.total }})</button>{% for cat, cnt in audit_preview.categories %}<button type="button" class="filter-btn" data-audit-cat="{{ cat|e }}">{{ cat }} ({{ cnt }})</button>{% endfor %}</div><input type="search" class="audit-search" id="auditNativeSearch" placeholder="按改动内容筛选…" aria-label="筛选审计改动"></div><div class="audit-list" id="auditNativeList">{% for it in audit_preview['items'] %}<div class="audit-row" data-cat="{{ it.action|e }}" data-q="{{ (it.action ~ ' ' ~ it.before ~ ' ' ~ it.after ~ ' ' ~ it.target)|lower|e }}"><div class="audit-act">{{ it.action }}{% if it.target %}<div style="font-weight:400;color:var(--ink3);margin-top:2px">{{ it.target }}</div>{% endif %}</div><div class="audit-diff">{% if it.before %}<del>{{ it.before }}</del>{% endif %}{% if it.after %}<ins>{{ it.after }}</ins>{% elif not it.before %}已按规则调整{% endif %}</div></div>{% endfor %}</div>{% if audit_preview.truncated %}<p style="font-size:var(--fs-aux);color:var(--ink3);margin:10px 0 0">速览展示前 250 条；完整 {{ audit_preview.total }} 条及逐条驳回请切换到「审计报告」标签页。</p>{% endif %}</div></div>{% endif %}{% if has_preflight %}<div class="pane" id="preflightPane" role="tabpanel" hidden><iframe src="/job/{{ job }}/preflight.html" title="输入稿版式体检报告" loading="lazy"></iframe></div>{% endif %}
+    <div class="pane on" id="triagePane" role="tabpanel"><iframe src="/job/{{ job }}/triage.html" title="投稿体检报告"></iframe></div><div class="pane" id="auditPane" role="tabpanel" hidden><iframe src="/job/{{ job }}/audit.html" title="格式改动审计报告" loading="lazy"></iframe></div>{% if audit_preview and audit_preview['items'] %}<div class="pane" id="auditNativePane" role="tabpanel" hidden><div class="audit-native"><div class="audit-toolbar"><div class="audit-pills"><button type="button" class="filter-btn on" data-audit-cat="">全部 ({{ audit_preview.total }})</button>{% for cat, cnt in audit_preview.categories %}<button type="button" class="filter-btn" data-audit-cat="{{ cat|e }}">{{ cat }} ({{ cnt }})</button>{% endfor %}</div><input type="search" class="audit-search" id="auditNativeSearch" placeholder="按改动内容筛选…" aria-label="筛选审计改动"></div>{% if audit_preview.has_rejectable %}<form method="post" action="/job/{{ job }}/reject" id="auditNativeRejectForm" class="js-reject-form">{% for rid in audit_preview.hidden_rejected %}<input type="hidden" name="rid" value="{{ rid|e }}">{% endfor %}{% endif %}<div class="audit-list" id="auditNativeList">{% for it in audit_preview['items'] %}<div class="audit-row" data-cat="{{ it.action|e }}" data-q="{{ (it.action ~ ' ' ~ it.before ~ ' ' ~ it.after ~ ' ' ~ it.target)|lower|e }}"><div class="audit-act">{{ it.action }}{% if it.target %}<div style="font-weight:400;color:var(--ink3);margin-top:2px">{{ it.target }}</div>{% endif %}{% if it.rejectable %}<label class="audit-rej-opt" style="display:flex;align-items:center;gap:5px;font-weight:400;color:var(--ink2);margin-top:6px;cursor:pointer"><input type="checkbox" name="rid" value="{{ it.id|e }}" {% if it.rejected %}checked{% endif %}><span>保留原文</span></label>{% endif %}</div><div class="audit-diff">{% if it.before %}<del>{{ it.before }}</del>{% endif %}{% if it.after %}<ins>{{ it.after }}</ins>{% elif not it.before %}已按规则调整{% endif %}</div></div>{% endfor %}</div>{% if audit_preview.has_rejectable %}<div class="audit-rej-bar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0 0;font-size:var(--fs-aux);color:var(--ink3)"><span>仅可驳回触及字符的条目；提交后按最新勾选重新排版</span><button type="submit" class="btn btn-light btn-sm" id="auditNativeRejectBtn">应用勾选的「保留原文」</button></div></form>{% endif %}{% if audit_preview.truncated %}<p style="font-size:var(--fs-aux);color:var(--ink3);margin:10px 0 0">速览展示前 250 条；完整 {{ audit_preview.total }} 条及逐条驳回请切换到「审计报告」标签页。</p>{% endif %}</div></div>{% endif %}{% if has_preflight %}<div class="pane" id="preflightPane" role="tabpanel" hidden><iframe src="/job/{{ job }}/preflight.html" title="输入稿版式体检报告" loading="lazy"></iframe></div>{% endif %}
   </section>
 
   {% if ai_on %}
@@ -92,11 +92,11 @@
 
   <section class="panel download-panel" style="margin-top:18px">
     <h2>换刊 / 对比 / 补录</h2><p>同一份稿件不必重新上传：直接按另一本刊的规则再出一版，或先看看两本刊差在哪</p>
-    <form method="post" action="/job/{{ job }}/retry" id="retryForm" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+    <form method="post" action="/job/{{ job }}/switch_journal" id="retryForm" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       <select name="journal" class="js-jpicker" aria-label="选择目标期刊">
         {% for j in journals %}<option value="{{ j.id }}" data-en="{{ j.en or '' }}" data-lang="{{ 'en' if j.lang == 'en' else 'zh' }}" {% if j.id == journal.id %}selected{% endif %}>{{ j.name }}</option>{% endfor %}
       </select>
-      <button class="btn btn-light" type="submit">按这本刊重排<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 10h13M11 5l5 5-5 5"/></svg></button>
+      <button class="btn btn-light" type="submit">一键换刊重排<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 10h13M11 5l5 5-5 5"/></svg></button>
     </form>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
       <select id="diffTo" class="js-jpicker" aria-label="选择对比期刊">
@@ -221,7 +221,54 @@ tabs.forEach((tab,idx)=>{
     next.focus();next.click();
   });
 });
-document.querySelectorAll('.pane iframe').forEach(f=>{f.addEventListener('load',()=>{if(isActivePane(f))settle(f)})});
+/* 驳回重排后恢复原激活标签页与滚动位置（按 job id 隔离，恢复一次即清除） */
+const RESULT_STATE_KEY='result_restore_{{ job }}';
+const saveResultState=()=>{
+  try{
+    const activePane=document.querySelector('.pane.on');
+    sessionStorage.setItem(RESULT_STATE_KEY,JSON.stringify({
+      tab:activePane?activePane.id:'',
+      scrollY:window.scrollY||window.pageYOffset||0
+    }));
+  }catch(e){}
+};
+const bindIframeRejectForm=f=>{
+  if(!f)return;
+  try{
+    const d=f.contentDocument;
+    const rf=d&&d.getElementById('rejectForm');
+    if(rf&&!rf._rsBound){rf._rsBound=true;rf.addEventListener('submit',saveResultState);}
+  }catch(e){}
+};
+document.querySelectorAll('.pane iframe').forEach(f=>{
+  bindIframeRejectForm(f);
+  f.addEventListener('load',()=>{bindIframeRejectForm(f);if(isActivePane(f))settle(f)});
+});
+document.querySelectorAll('#rejectForm, #auditNativeRejectForm, .js-reject-form').forEach(rf=>{
+  rf.addEventListener('submit',()=>{
+    saveResultState();
+    const b=rf.querySelector('button[type="submit"]');
+    if(b&&!b.disabled){b.disabled=true;const o=document.getElementById('renderOverlay');if(o)o.hidden=false;}
+  });
+});
+(function restoreResultState(){
+  try{
+    const raw=sessionStorage.getItem(RESULT_STATE_KEY);
+    if(!raw)return;
+    sessionStorage.removeItem(RESULT_STATE_KEY);
+    const st=JSON.parse(raw);
+    if(st&&st.tab){
+      const t=tabs.find(item=>item.dataset.pane===st.tab);
+      if(t)t.click();
+    }
+    const y=Number(st&&st.scrollY);
+    if(Number.isFinite(y)&&y>0){
+      const jump=()=>window.scrollTo(0,y);
+      requestAnimationFrame(jump);
+      setTimeout(jump,180);
+    }
+  }catch(e){}
+})();
 settle(activeFrame());
 window.addEventListener('load',()=>settle(activeFrame()));
 setTimeout(()=>settle(activeFrame()),700);
@@ -231,7 +278,7 @@ if(diffTo)diffTo.addEventListener('change',()=>{diffLink.href='/job/{{ job }}/di
    「正在处理」页；前端先把按钮禁掉并盖遮罩 */
 const retryForm=document.getElementById('retryForm');
 if(retryForm)retryForm.addEventListener('submit',()=>{const b=retryForm.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;document.getElementById('renderOverlay').hidden=false});
-window.addEventListener('pageshow',event=>{if(event.persisted){const b=retryForm&&retryForm.querySelector('button[type="submit"]');if(b)b.disabled=false;const o=document.getElementById('renderOverlay');if(o)o.hidden=true}});
+window.addEventListener('pageshow',event=>{if(event.persisted){const b=retryForm&&retryForm.querySelector('button[type="submit"]');if(b)b.disabled=false;const nb=document.getElementById('auditNativeRejectBtn');if(nb)nb.disabled=false;const o=document.getElementById('renderOverlay');if(o)o.hidden=true}});
 /* 原生改动速览筛选（分类 + 关键词） */
 (function(){
   const pane=document.getElementById('auditNativePane');
