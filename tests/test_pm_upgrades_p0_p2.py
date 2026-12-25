@@ -20,7 +20,8 @@ from pathlib import Path
 
 import app
 import desktop
-from tools import compliance_report, details_helper, render_compliance, visual_preview
+import visual_preview
+from tools import compliance_report, details_helper, render_compliance
 
 
 def _make_job(tmp_path, monkeypatch, job_id="abcdef123456", jid="ej"):

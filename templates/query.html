@@ -10,7 +10,7 @@
 .q-count strong{color:var(--accent);font-size:var(--fs-head);font-family:Georgia,serif;font-weight:400;margin:0 4px}
 
 /* 已选刊条：chips + 添加按钮 */
-.picker-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:11px 14px;background:#fff;border:1px solid var(--line);border-radius:12px;margin-bottom:18px}
+.picker-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:11px 14px;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:18px}
 .pb-label{font-size:var(--fs-aux);color:var(--ink3);letter-spacing:.5px;flex:none}
 .pb-chip{display:inline-flex;align-items:center;gap:8px;border:1px solid #bcd6ca;background:var(--accent-soft);color:var(--dark);border-radius:999px;padding:5px 8px 5px 12px;font-size:var(--fs-body)}
 .pb-chip a{display:grid;place-items:center;width:17px;height:17px;border-radius:50%;color:var(--accent);font-size:var(--fs-body);line-height:1}
@@ -23,17 +23,17 @@
 
 /* 期刊选择列表：空态时内联铺开；已选刊后收进浮层，按需弹出 */
 .jpicker-pop.q-inline{position:static;display:flex;box-shadow:none;border:0;padding:0;max-width:none;background:transparent;margin-bottom:16px}
-.q-empty-tip{background:#fff;border:1px solid var(--line);border-radius:14px;padding:24px 30px;margin-bottom:16px;text-align:center}
+.q-empty-tip{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:24px 30px;margin-bottom:16px;text-align:center}
 .q-empty-tip strong{font-family:"Songti SC",SimSun,serif;font-size:var(--fs-title);font-weight:600;display:block;margin-bottom:6px}
 .q-empty-tip p{font-size:var(--fs-body);color:var(--ink3);margin:0;line-height:1.9}
 
 /* 分区面板 */
-.qsec{background:#fff;border:1px solid var(--line);border-radius:14px;margin-bottom:16px;overflow:hidden}
+.qsec{background:var(--surface);border:1px solid var(--line);border-radius:14px;margin-bottom:16px;overflow:hidden}
 .qsec>h2{font-size:var(--fs-body);font-weight:600;margin:0;padding:13px 18px 11px;border-bottom:1px solid var(--line2);font-family:"Songti SC",SimSun,serif;letter-spacing:.5px}
 .qrows{display:flex;flex-direction:column}
 .qrow{display:grid;grid-template-columns:210px 1fr;gap:14px;padding:9px 18px;border-bottom:1px solid var(--line2);align-items:baseline}
 .qrow:last-child{border-bottom:0}
-.qrows:not(.qcmp) .qrow:hover{background:#fafcfb}
+.qrows:not(.qcmp) .qrow:hover{background:var(--soft)}
 .qlabel{color:var(--ink3);font-size:var(--fs-aux)}
 .qval{color:var(--ink);line-height:1.85;min-width:0;word-break:break-word}
 .qval a{color:var(--accent);word-break:break-all}
@@ -44,7 +44,7 @@
 
 /* 对比模式：项目列 + N 个刊列，列数由 --qcols 控制 */
 .qcmp .qrow{grid-template-columns:190px repeat(var(--qcols),1fr);gap:14px}
-.qrow.qhead{padding-top:12px;padding-bottom:11px;background:#fbfcfa;border-bottom:1px solid var(--line)}
+.qrow.qhead{padding-top:12px;padding-bottom:11px;background:var(--soft);border-bottom:1px solid var(--line)}
 .qrow.qhead .qlabel{color:#9aa89f;font-size:var(--fs-aux);letter-spacing:1px;padding-top:4px}
 .qrow.qhead .qval a{font-family:"Songti SC",SimSun,serif;font-size:var(--fs-title);font-weight:600;color:var(--ink);word-break:normal}
 .qrow.qhead .qval a:hover{color:var(--accent);text-decoration:none}

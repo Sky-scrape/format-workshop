@@ -132,7 +132,7 @@ fileInput.addEventListener('change',updateFile);document.getElementById('removeF
   const overlay=document.createElement('div');
   overlay.id='dropOverlay';
   overlay.style.cssText='position:fixed;inset:0;z-index:200;display:none;place-items:center;background:rgba(12,37,32,.45);backdrop-filter:blur(4px);pointer-events:none';
-  overlay.innerHTML='<div style="background:#fff;border:2px dashed var(--accent);border-radius:16px;padding:34px 52px;text-align:center;font-size:var(--fs-title);color:var(--accent);font-weight:600">松开即导入稿件</div>';
+  overlay.innerHTML='<div style="background:var(--surface);border:2px dashed var(--accent);border-radius:16px;padding:34px 52px;text-align:center;font-size:var(--fs-title);color:var(--accent);font-weight:600">松开即导入稿件</div>';
   document.body.appendChild(overlay);
   window.addEventListener('dragenter',e=>{if(!e.dataTransfer||![...e.dataTransfer.types].includes('Files'))return;e.preventDefault();dragDepth++;overlay.style.display='grid'});
   window.addEventListener('dragover',e=>{e.preventDefault()});

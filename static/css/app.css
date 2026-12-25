@@ -90,7 +90,7 @@ border-radius:9px;padding:1px 7px;line-height:1.6}
 .journal-panel{align-self:start}
 .jpicker{position:relative;padding:0 14px 12px}
 .jpicker-btn{width:100%;display:grid;grid-template-columns:1fr 18px;gap:1px 10px;text-align:left;
-border:1px solid var(--line);border-radius:12px;background:#fff;padding:12px 14px;cursor:pointer;
+border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:12px 14px;cursor:pointer;
 transition:.15s;font:inherit;color:inherit}
 .jpicker-btn:hover{border-color:#aac4b7;background:#fbfdfb}
 .jpicker-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -101,7 +101,7 @@ transition:.15s;font:inherit;color:inherit}
 .jp-caret{grid-column:2;grid-row:1/5;align-self:center;width:18px;height:18px;color:var(--ink3)}
 .jp-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:9px}
 .jp-hint{font-size:var(--fs-aux);color:var(--ink3);line-height:1.8;margin:9px 0 0}
-.jpicker-pop{position:fixed;z-index:70;background:#fff;border:1px solid var(--line);border-radius:12px;
+.jpicker-pop{position:fixed;z-index:70;background:var(--surface);border:1px solid var(--line);border-radius:12px;
 box-shadow:0 18px 44px rgba(18,40,30,.18);padding:10px;display:flex;flex-direction:column}
 .jpicker-pop[hidden]{display:none}
 .picker-tools{display:grid;gap:7px;padding:0 2px 8px}
@@ -396,11 +396,13 @@ body.has-statusbar .mx-shell{max-width:1420px}
 :root[data-theme="dark"] .panel,:root[data-theme="dark"] .card,:root[data-theme="dark"] .report-card,
 :root[data-theme="dark"] details.card-fold,:root[data-theme="dark"] .hist-table-wrap,:root[data-theme="dark"] .hist-table,
 :root[data-theme="dark"] .matrix-table,:root[data-theme="dark"] .processing-card,:root[data-theme="dark"] dialog,
-:root[data-theme="dark"] .jp-inline-btn,:root[data-theme="dark"] .jp-inline-pop,:root[data-theme="dark"] .help-btn,
+:root[data-theme="dark"] .jp-inline-btn,:root[data-theme="dark"] .jp-inline-pop,:root[data-theme="dark"] .jpicker-btn,:root[data-theme="dark"] .jpicker-pop,:root[data-theme="dark"] .help-btn,
 :root[data-theme="dark"] .filter-btn,:root[data-theme="dark"] .pin-btn,:root[data-theme="dark"] .btn-light,
 :root[data-theme="dark"] .hist-tab,:root[data-theme="dark"] .doc{background:var(--surface);border-color:var(--line);color:var(--ink)}
 :root[data-theme="dark"] .btn-light{color:var(--accent)}
-:root[data-theme="dark"] .btn-light:hover,:root[data-theme="dark"] .jcard:hover,:root[data-theme="dark"] .hist-table tr:hover td{background:var(--soft)}
+:root[data-theme="dark"] .btn-light:hover,:root[data-theme="dark"] .jcard:hover,:root[data-theme="dark"] .jpicker-btn:hover,:root[data-theme="dark"] .jp-inline-btn:hover,:root[data-theme="dark"] .jp-inline-opt:hover,:root[data-theme="dark"] .hist-table tr:hover td{background:var(--soft)}
+:root[data-theme="dark"] .qrow.qdiff{background:var(--gold-bg)}
+:root[data-theme="dark"] .pb-add:hover{background:var(--soft)}
 :root[data-theme="dark"] .jcard.sel,:root[data-theme="dark"] .drop:hover,:root[data-theme="dark"] .drop.on{background:rgba(58,184,153,.12)}
 :root[data-theme="dark"] .result-hero{background:linear-gradient(120deg,#162a25,#1a2523);border-color:var(--line)}
 :root[data-theme="dark"] .sticky-submit{background:rgba(24,33,31,.96);border-color:var(--line)}
