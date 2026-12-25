@@ -7,8 +7,8 @@
 .diff-head h1{font-family:"Songti SC",SimSun,serif;font-size:var(--fs-page);font-weight:600;margin:0 0 8px}
 .diff-head p{font-size:var(--fs-body);color:var(--ink3);margin:0;line-height:1.9}
 .diff-head p b{color:var(--accent);font-weight:500}
-.diff-table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);
-border-radius:14px;overflow:hidden}
+.diff-table-wrap{border:1px solid var(--line);border-radius:14px;background:#fff;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.diff-table{width:100%;border-collapse:collapse;background:#fff}
 .diff-table th{text-align:left;font-size:var(--fs-aux);font-weight:500;color:var(--ink3);
 padding:11px 16px;background:var(--soft);border-bottom:1px solid var(--line)}
 .diff-table td{padding:10px 16px;font-size:var(--fs-body);border-top:1px solid var(--line2);
@@ -22,14 +22,20 @@ vertical-align:top;line-height:1.7}
 border-radius:12px;font-size:var(--fs-aux);line-height:1.9;color:#3d566b}
 .handoff ul{margin:6px 0;padding-left:18px}
 .handoff p{margin:4px 0 0;color:#5b7387}
+@media(max-width:640px){.diff-shell{padding:20px 14px 44px}.diff-table th,.diff-table td{padding:9px 11px}.diff-table td.k{white-space:normal;width:auto;min-width:110px}}
 </style>
 {% endblock %}
 {% block body %}
 <div class="diff-shell">
   <div class="diff-head">
     <h1>{{ a.name }} → {{ b.name }}</h1>
-    <p>共对比 13 项要求，其中 <b>{{ n_diff }} 项不同</b>。只列会改变版式结果的字段；规则未声明的差异不在表内。</p>
+    {% if a.name == b.name %}
+    <p>当前选的是同一本期刊（{{ a.name }}），可在上一页下拉框里换一本目标刊后再点「只看两刊差异」。</p>
+    {% else %}
+    <p>共对比 {{ changes|length }} 项要求，其中 <b>{{ n_diff }} 项不同</b>。只列会改变版式结果的字段；规则未声明的差异不在表内。</p>
+    {% endif %}
   </div>
+  <div class="diff-table-wrap">
   <table class="diff-table">
     <thead><tr><th>项目</th><th>{{ a.name }}</th><th>{{ b.name }}</th></tr></thead>
     <tbody>
@@ -42,6 +48,7 @@ border-radius:12px;font-size:var(--fs-aux);line-height:1.9;color:#3d566b}
       {% endfor %}
     </tbody>
   </table>
+  </div>
   {% if handoff %}
   <div class="handoff"><b>人员信息承接：</b>
     <ul>{% for n in handoff %}<li>{{ n }}</li>{% endfor %}</ul>
@@ -49,7 +56,15 @@ border-radius:12px;font-size:var(--fs-aux);line-height:1.9;color:#3d566b}
   </div>
   {% endif %}
   <div class="diff-actions">
+    {% if a.name != b.name and b.id %}
+    <form method="post" action="/job/{{ job }}/retry" style="margin:0">
+      <input type="hidden" name="journal" value="{{ b.id }}">
+      <button class="btn" type="submit">按此差异换刊重排 → {{ b.name }}</button>
+    </form>
+    <a class="btn btn-light" href="/result/{{ job }}">返回结果</a>
+    {% else %}
     <a class="btn" href="/result/{{ job }}">返回结果</a>
+    {% endif %}
     <a class="btn btn-light" href="/journals">看看还有哪些刊</a>
   </div>
 </div>

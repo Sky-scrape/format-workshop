@@ -88,6 +88,9 @@ class MetaLeakError(RuntimeError):
 
 
 def _localname(el):
+    tag = el.tag
+    if isinstance(tag, str):
+        return tag.rsplit("}", 1)[-1] if "}" in tag else tag
     return etree.QName(el).localname
 
 
@@ -100,6 +103,8 @@ def _text(el):
 
 
 def _attr_local(attr):
+    if isinstance(attr, str):
+        return attr.rsplit("}", 1)[-1] if "}" in attr else attr
     return etree.QName(attr).localname
 
 
@@ -111,7 +116,7 @@ def _scan_comments(blob, part):
     """批注部件：正文或作者未清即算残留。只把作者改成「匿名」时，
     批注正文（常带姓名、单位、联系方式）仍会原样发出去。
     部件解析失败不能当作「无残留」放行：OOXML 部件本不该有 DTD，
-    解析被拒说明部件异常，必须 fail-closed 报给闸门（F4-3）。"""
+    解析被拒说明部件异常，必须 fail-closed 报给闸门。"""
     try:
         root = parse_part_xml(blob)
     except etree.XMLSyntaxError:
@@ -131,7 +136,7 @@ def _scan_comments(blob, part):
 def _scan_story_contact(blob, part):
     """页眉/页脚部件正文（w:t）里的邮箱/电话等联系方式。
     属性扫描覆盖不到部件正文，清理漏网时由闸门拦下。
-    解析失败同样 fail-closed，不静默当干净（F4-3）。"""
+    解析失败同样 fail-closed，不静默当干净。"""
     try:
         root = parse_part_xml(blob)
     except etree.XMLSyntaxError:
@@ -190,7 +195,7 @@ def scan_docx(path, strict_people=False):
                 except etree.XMLSyntaxError:
                     # 解析失败 ≠ 无残留：拒收 DTD 部件是安全设计，
                     # 把「拒绝解析」反转成「当作干净」会让最后一道闸门
-                    # 对藏了身份信息的部件敞开（F4-3），fail-closed
+                    # 对藏了身份信息的部件敞开，fail-closed
                     findings.append({"code": "part_unparsable",
                                      "part": part, "field": "XML"})
                     continue
@@ -259,7 +264,7 @@ def _sanitize_custom(blob, removed):
 def _sanitize_people(blob, part, removed):
     """把修订与批注的作者改成固定匿名值，而不是删属性破坏 OOXML。
     部件解析失败时原样放回——清理不了的东西，闸门（check）会以
-    part_unparsable fail-closed 拦下，两边口径一致（F4-3）。"""
+    part_unparsable fail-closed 拦下，两边口径一致。"""
     try:
         root = parse_part_xml(blob)
     except etree.XMLSyntaxError:

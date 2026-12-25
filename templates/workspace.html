@@ -32,19 +32,20 @@
       </div>
     </section>
 
+    {% set cur = (journals|selectattr('id', 'equalto', default_id)|list|first) or (journals[0] if journals else None) %}
     <section class="panel journal-panel" id="journals">
-      <div class="panel-head"><span class="step-no">02</span><div><h2>选择目标期刊</h2></div><span class="count" id="journalCount">{{ journals|length }} 本可选<i class="sep"></i><a href="/journals" class="spec-link">规则库 ↗</a></span></div>
+      <div class="panel-head"><span class="step-no">02</span><div><h2>选择目标期刊</h2></div><span class="count" id="journalCount"><span id="journalCountText">{{ journals|length }} 本可选</span><i class="sep"></i><a href="/journals" class="spec-link">规则库 ↗</a></span></div>
       <div class="jpicker">
         <button class="jpicker-btn" type="button" id="pickerBtn" aria-haspopup="true" aria-expanded="false">
           <span class="jp-kicker">目标期刊<i class="sep"></i>点击更换</span>
-          <strong id="pickName">{{ journals[0].name if journals else '还没有期刊' }}</strong>
-          <span class="jp-en" id="pickEn">{{ journals[0].en if journals else '' }}</span>
-          <span class="jp-meta" id="pickMeta">{{ journals[0].body if journals }}{% if journals and journals[0].line %}<i class="sep"></i>{{ journals[0].line }}pt 行距{% endif %}{% if journals %}<i class="sep"></i>{{ journals[0].cite }}<i class="sep"></i>{{ journals[0].levels }} 级标题{% endif %}</span>
+          <strong id="pickName">{{ cur.name if cur else '还没有期刊' }}</strong>
+          <span class="jp-en" id="pickEn">{{ cur.en if cur else '' }}</span>
+          <span class="jp-meta" id="pickMeta">{{ cur.body if cur }}{% if cur and cur.line_label %}<i class="sep"></i>{{ cur.line_label }}{% endif %}{% if cur %}<i class="sep"></i>{{ cur.cite }}<i class="sep"></i>{{ cur.levels }} 级标题{% endif %}</span>
           <svg class="jp-caret" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 8 5 5 5-5"/></svg>
         </button>
         <div class="jp-foot">
-          <span class="tag {{ 't-ok' if journals and journals[0].status == 'verified' else 't-part' }}" id="pickStatus">{{ journals[0].status_label if journals }}</span>
-          <a class="spec-link" id="pickSpec" href="{% if journals %}/journal/{{ journals[0].id }}/spec{% endif %}" target="_blank" rel="noopener">打开格式规格 ↗</a>
+          <span class="tag {{ 't-ok' if cur and cur.status == 'verified' else 't-part' }}" id="pickStatus">{{ cur.status_label if cur }}</span>
+          <a class="spec-link" id="pickSpec" href="{% if cur %}/journal/{{ cur.id }}/spec{% endif %}" target="_blank" rel="noopener">打开格式规格 ↗</a>
         </div>
         <p class="jp-hint">不确定投哪家？先排一本，到结果页对比着选。</p>
 
@@ -65,7 +66,7 @@
           <div class="jgroup-head"><b>{{ g.title }}</b><em>{{ g.list|length }}</em></div>
           {% for j in g.list %}
           <label class="jcard{% if j.id == default_id %} sel{% endif %}" data-lang="{{ j.lang }}" data-status="{{ j.status }}" data-search="{{ (j.name + ' ' + j.en)|lower }}">
-            <input type="radio" name="journal" form="convertForm" value="{{ j.id }}" data-name="{{ j.name }}" data-en="{{ j.en }}" data-body="{{ j.body }}" data-line="{{ j.line_label or '' }}" data-cite="{{ j.cite }}" data-levels="{{ j.levels }}" data-words="{{ j.words or '不限' }}" data-abstract="{{ j.abstract or '未规定' }}" data-status-label="{{ j.status_label }}" data-auth-label="{{ j.auth_label }}" data-status-class="{{ 't-ok' if j.status == 'verified' else 't-part' }}" data-auth-class="{{ j.auth_class }}" {% if j.id == default_id %}checked{% endif %}>
+            <input type="radio" name="journal" form="convertForm" value="{{ j.id }}" data-name="{{ j.name }}" data-en="{{ j.en }}" data-body="{{ j.body }}" data-line="{{ j.line_label or '' }}" data-cite="{{ j.cite }}" data-levels="{{ j.levels }}" data-words="{{ j.words or '不限' }}" data-words-label="{{ j.words_label|e }}" data-abstract="{{ j.abstract or '未规定' }}" data-status-label="{{ j.status_label }}" data-auth-label="{{ j.auth_label }}" data-status-class="{{ 't-ok' if j.status == 'verified' else 't-part' }}" data-auth-class="{{ j.auth_class }}" {% if j.id == default_id %}checked{% endif %}>
             <div class="jname"><i class="radio"></i><strong>{{ j.name }}</strong>{% if j.lang != 'en' and j.en %}<span>{{ j.en }}</span>{% endif %}</div>
             <div class="jspec"><b>{{ j.body }}{% if j.line_label %}<i class="sep"></i>{{ j.line_label }}{% endif %}</b><br>{{ j.cite }}<i class="sep"></i>{{ j.levels }} 级标题</div>
             <div class="jmeta"><span class="tag {{ 't-ok' if j.status == 'verified' else 't-part' }}">{{ j.status_label }}</span>{% if j.spec %}<a class="spec-link" href="/journal/{{ j.id }}/spec" target="_blank" rel="noopener">格式规格 ↗</a>{% endif %}</div>
@@ -84,28 +85,29 @@
       <div class="confirm-body">
         <div>
           <div class="selected-kicker">SELECTED JOURNAL</div>
-          <h3 class="selected-journal" id="selectedJournal">{{ journals[0].name if journals else '请选择期刊' }}</h3>
-          <div class="selected-en" id="selectedEn">{{ journals[0].en if journals else '' }}</div>
-          <div class="selected-tags"><span class="tag {{ 't-ok' if journals and journals[0].status == 'verified' else 't-part' }}" id="selectedStatus">{{ journals[0].status_label if journals else '' }}</span><span class="tag {{ journals[0].auth_class if journals else '' }}" id="selectedAuth">{{ journals[0].auth_label if journals else '' }}</span></div>
+          <h3 class="selected-journal" id="selectedJournal">{{ cur.name if cur else '请选择期刊' }}</h3>
+          <div class="selected-en" id="selectedEn">{{ cur.en if cur else '' }}</div>
+          <div class="selected-tags"><span class="tag {{ 't-ok' if cur and cur.status == 'verified' else 't-part' }}" id="selectedStatus">{{ cur.status_label if cur else '' }}</span><span class="tag {{ cur.auth_class if cur else '' }}" id="selectedAuth">{{ cur.auth_label if cur else '' }}</span></div>
         </div>
         <div class="summary-specs">
-          <div class="summary-spec"><span>正文版式</span><strong id="summaryBody">{{ journals[0].body if journals else '' }}{% if journals and journals[0].line_label %}<i class="sep"></i>{{ journals[0].line_label }}{% endif %}</strong></div>
-          <div class="summary-spec"><span>引用与标题</span><strong id="summaryCite">{{ journals[0].cite if journals else '' }}<i class="sep"></i>{{ journals[0].levels if journals else '' }} 级标题</strong></div>
-          <div class="summary-spec"><span>总字数</span><strong id="summaryWords">{% if journals %}{{ ('≤ ' ~ journals[0].words ~ ' 字') if journals[0].words else '该刊不设上限' }}{% endif %}</strong></div>
-          <div class="summary-spec"><span>摘要</span><strong id="summaryAbstract">{% if journals %}{{ (journals[0].abstract ~ ' 字') if journals[0].abstract else '未规定' }}{% endif %}</strong></div>
+          <div class="summary-spec"><span>正文版式</span><strong id="summaryBody">{{ cur.body if cur }}{% if cur and cur.line_label %}<i class="sep"></i>{{ cur.line_label }}{% endif %}</strong></div>
+          <div class="summary-spec"><span>引用与标题</span><strong id="summaryCite">{{ cur.cite if cur }}<i class="sep"></i>{{ cur.levels if cur }} 级标题</strong></div>
+          <div class="summary-spec"><span>总字数</span><strong id="summaryWords">{% if cur %}{{ cur.words_label }}{% endif %}</strong></div>
+          <div class="summary-spec"><span>摘要</span><strong id="summaryAbstract">{% if cur %}{{ (cur.abstract ~ ' 字') if cur.abstract else '未规定' }}{% endif %}</strong></div>
         </div>
         <div class="confirm-note"><strong>内容保护承诺</strong><br>只调整版式与允许的字符规范化。字数超限、信息缺失只作提示，不会自动删改。</div>
         <div class="confirm-bottom">
+          <input type="hidden" name="prog_token" id="progToken" value="">
           <div class="file-status" id="fileStatus"><i></i><span>等待上传 DOCX 稿件</span></div>
-          <button class="btn" type="submit" id="convertButton" disabled>开始格式转换<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10h13M11 5l5 5-5 5"/></svg></button>
-          <div class="privacy-note">全程本地处理<i class="sep"></i>改动逐条可审计</div>
+          <button class="btn" type="submit" id="convertButton" disabled><span id="convertBtnText">开始格式转换</span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10h13M11 5l5 5-5 5"/></svg></button>
+          <div class="privacy-note">全程本地处理<i class="sep"></i>改动逐条可审计<i class="sep"></i><a href="/triage-matrix" style="color:var(--accent)">多刊预体检</a></div>
         </div>
       </div>
     </section>
   </form>
 </div>
 <div class="processing-overlay" id="processingOverlay" hidden role="status" aria-live="polite">
-  <div class="processing-card"><div class="spinner"></div><h2 id="procTitle">正在处理</h2><p id="procHint">正在处理，可在历史页查看进度</p><div class="processing-note" id="procNote">转换期间请保持此页面打开，正文内容不会被改写，完成后自动跳转；误关窗口会先弹确认</div></div>
+  <div class="processing-card"><div class="spinner"></div><h2 id="procTitle">正在处理</h2><p id="procHint">正在处理，可在历史页查看进度</p><div class="stage-pill" id="procStage" hidden></div><div class="processing-note" id="procNote">转换期间请保持此页面打开，正文内容不会被改写，完成后自动跳转；误关窗口会先弹确认</div></div>
 </div>
 {% endblock %}
 {% block script %}
@@ -138,29 +140,43 @@ fileInput.addEventListener('change',updateFile);document.getElementById('removeF
     fileInput.files=e.dataTransfer.files;updateFile();
     dropZone.scrollIntoView({behavior:'smooth',block:'center'});
   });
-const pickerBtn=document.getElementById('pickerBtn'),pickerPop=document.getElementById('pickerPop'),pickName=document.getElementById('pickName'),pickEn=document.getElementById('pickEn'),pickMeta=document.getElementById('pickMeta'),pickStatus=document.getElementById('pickStatus'),pickSpec=document.getElementById('pickSpec');
-const openPicker=()=>{const r=pickerBtn.getBoundingClientRect(),w=Math.max(330,r.width);pickerPop.style.width=w+'px';pickerPop.style.left=Math.max(8,Math.min(r.left,window.innerWidth-w-8))+'px';pickerPop.style.top=(r.bottom+6)+'px';pickerPop.hidden=false;pickerBtn.setAttribute('aria-expanded','true');const cur=document.querySelector('input[name=journal]:checked');if(cur)cur.closest('.jcard').scrollIntoView({block:'nearest'});setTimeout(()=>document.getElementById('journalSearch').focus({preventScroll:true}),40)};
-const closePicker=()=>{pickerPop.hidden=true;pickerBtn.setAttribute('aria-expanded','false')};
+const pickerBtn=document.getElementById('pickerBtn'),pickerPop=document.getElementById('pickerPop'),pickName=document.getElementById('pickName'),pickEn=document.getElementById('pickEn'),pickMeta=document.getElementById('pickMeta'),pickStatus=document.getElementById('pickStatus'),pickSpec=document.getElementById('pickSpec'),convertBtnText=document.getElementById('convertBtnText');
+const positionPop=(btn,pop,desiredW)=>{
+  const r=btn.getBoundingClientRect(),w=Math.min(desiredW,window.innerWidth-16);
+  pop.style.width=w+'px';
+  pop.style.left=Math.max(8,Math.min(r.left,window.innerWidth-w-8))+'px';
+  const spaceBelow=window.innerHeight-r.bottom-12,spaceAbove=r.top-12;
+  const openAbove=spaceBelow<260&&spaceAbove>spaceBelow;
+  const maxH=Math.max(200,Math.min(480,(openAbove?spaceAbove:spaceBelow)-8));
+  const list=pop.querySelector('.journal-list');
+  if(list)list.style.maxHeight=Math.max(120,maxH-94)+'px';
+  pop.style.top='0px';
+  pop.hidden=false;
+  const popH=pop.getBoundingClientRect().height;
+  pop.style.top=openAbove?Math.max(8,r.top-popH-6)+'px':Math.max(8,Math.min(r.bottom+6,window.innerHeight-popH-8))+'px';
+};
+const openPicker=()=>{positionPop(pickerBtn,pickerPop,Math.max(330,pickerBtn.getBoundingClientRect().width));pickerBtn.setAttribute('aria-expanded','true');const cur=document.querySelector('input[name=journal]:checked');if(cur)cur.closest('.jcard').scrollIntoView({block:'nearest'});setTimeout(()=>document.getElementById('journalSearch').focus({preventScroll:true}),40)};
+const closePicker=(restoreFocus=false)=>{if(pickerPop.hidden)return;pickerPop.hidden=true;pickerBtn.setAttribute('aria-expanded','false');if(restoreFocus)pickerBtn.focus({preventScroll:true})};
 pickerBtn.addEventListener('click',e=>{e.stopPropagation();if(pickerPop.hidden)openPicker();else closePicker()});
 /* 弹层挂到 body 上：面板有 overflow/圆角裁剪和层叠上下文，留在里面会被裁掉 */
 if(pickerPop.parentElement!==document.body)document.body.appendChild(pickerPop);
 pickerPop.addEventListener('click',e=>e.stopPropagation());
 document.addEventListener('click',e=>{if(!pickerPop.hidden&&!pickerPop.contains(e.target)&&!pickerBtn.contains(e.target))closePicker()});
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closePicker()});
-window.addEventListener('resize',closePicker);
-window.addEventListener('scroll',closePicker,{passive:true});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!pickerPop.hidden)closePicker(true)});
+window.addEventListener('resize',()=>closePicker());
+window.addEventListener('scroll',e=>{if(pickerPop.contains(e.target))return;closePicker()},{passive:true});
 const syncPicker=radio=>{pickName.textContent=radio.dataset.name;pickEn.textContent=radio.dataset.en;sepJoin(pickMeta,[radio.dataset.body,radio.dataset.line,radio.dataset.cite,radio.dataset.levels&&radio.dataset.levels+' 级标题']);pickStatus.textContent=radio.dataset.statusLabel;pickStatus.className='tag '+radio.dataset.statusClass;pickSpec.href='/journal/'+radio.value+'/spec'};
 /* 流程条的第 2 步随选刊点亮（不再写死）：换刊、预选都会走到这里 */
 const flowPick=document.querySelector('.journey [data-step="2"]');
 const summaryFields={selectedJournal:'name',selectedEn:'en'};
-cards.forEach(card=>{card.querySelectorAll('.spec-link').forEach(link=>link.addEventListener('click',e=>e.stopPropagation()));const radio=card.querySelector('input');radio.addEventListener('change',()=>{cards.forEach(c=>c.classList.toggle('sel',c===card));Object.entries(summaryFields).forEach(([id,key])=>document.getElementById(id).textContent=radio.dataset[key]);sepJoin(document.getElementById('summaryBody'),[radio.dataset.body,radio.dataset.line]);sepJoin(document.getElementById('summaryCite'),[radio.dataset.cite,radio.dataset.levels&&radio.dataset.levels+' 级标题']);const w=radio.dataset.words,ab=radio.dataset.abstract;document.getElementById('summaryWords').textContent=(w==='不限')?'该刊不设上限':('≤ '+w+' 字');document.getElementById('summaryAbstract').textContent=(ab==='未规定')?'未规定':(ab+' 字');const status=document.getElementById('selectedStatus'),auth=document.getElementById('selectedAuth');status.textContent=radio.dataset.statusLabel;status.className='tag '+radio.dataset.statusClass;auth.textContent=radio.dataset.authLabel;auth.className='tag '+radio.dataset.authClass;syncPicker(radio);closePicker();syncSubmit();if(flowPick)flowPick.classList.add('now')})});
+cards.forEach(card=>{card.querySelectorAll('.spec-link').forEach(link=>link.addEventListener('click',e=>e.stopPropagation()));const radio=card.querySelector('input');radio.addEventListener('change',()=>{cards.forEach(c=>c.classList.toggle('sel',c===card));Object.entries(summaryFields).forEach(([id,key])=>document.getElementById(id).textContent=radio.dataset[key]);sepJoin(document.getElementById('summaryBody'),[radio.dataset.body,radio.dataset.line]);sepJoin(document.getElementById('summaryCite'),[radio.dataset.cite,radio.dataset.levels&&radio.dataset.levels+' 级标题']);const w=radio.dataset.words,wl=radio.dataset.wordsLabel,ab=radio.dataset.abstract;document.getElementById('summaryWords').textContent=wl||((w==='不限')?'该刊不设上限':('≤ '+w+' 字'));document.getElementById('summaryAbstract').textContent=(ab==='未规定')?'未规定':(ab+' 字');const status=document.getElementById('selectedStatus'),auth=document.getElementById('selectedAuth');status.textContent=radio.dataset.statusLabel;status.className='tag '+radio.dataset.statusClass;auth.textContent=radio.dataset.authLabel;auth.className='tag '+radio.dataset.authClass;syncPicker(radio);closePicker();syncSubmit();if(flowPick)flowPick.classList.add('now')})});
 const search=document.getElementById('journalSearch'),noResults=document.getElementById('noResults'),langButtons=[...document.querySelectorAll('.filter-btn[data-lang]')],verifiedBtn=document.getElementById('filterVerified');
 let langFilter='all',verifiedOnly=false;
-const filterJournals=()=>{const q=search.value.trim().toLowerCase();let visible=0;cards.forEach(card=>{const show=(!q||card.dataset.search.includes(q))&&(langFilter==='all'||card.dataset.lang===langFilter)&&(!verifiedOnly||card.dataset.status==='verified');card.hidden=!show;if(show)visible++});document.querySelectorAll('.jgroup').forEach(g=>{g.hidden=![...g.querySelectorAll('.jcard')].some(c=>!c.hidden)});noResults.hidden=visible>0;document.getElementById('journalCount').textContent=visible+' / '+cards.length+' 本'};
+const filterJournals=()=>{const q=search.value.trim().toLowerCase();let visible=0;cards.forEach(card=>{const show=(!q||card.dataset.search.includes(q))&&(langFilter==='all'||card.dataset.lang===langFilter)&&(!verifiedOnly||card.dataset.status==='verified');card.hidden=!show;if(show)visible++});document.querySelectorAll('.jgroup').forEach(g=>{g.hidden=![...g.querySelectorAll('.jcard')].some(c=>!c.hidden)});noResults.hidden=visible>0;document.getElementById('journalCountText').textContent=visible+' / '+cards.length+' 本'};
 search.addEventListener('input',filterJournals);
 langButtons.forEach(button=>button.addEventListener('click',()=>{langFilter=button.dataset.lang;langButtons.forEach(b=>b.classList.toggle('on',b===button));filterJournals()}));
 verifiedBtn.addEventListener('click',()=>{verifiedOnly=!verifiedOnly;verifiedBtn.classList.toggle('on',verifiedOnly);filterJournals()});
-/* 等待遮罩：只写「此刻真的在做什么」，不轮播阶段（F57）。
+/* 等待遮罩：只写「此刻真的在做什么」，不轮播阶段。
    .doc 走的是本机 Office 的 COM 转换，5–15 秒，比 docx 多一整步；
    不说清楚的话用户会以为卡死了。这是静态说明而不是假进度：
    我们确实知道这一步存在、也确实知道它慢。 */
@@ -173,8 +189,9 @@ const PROC_TEXT={
        '转换期间请保持此页面打开，正文内容不会被改写，完成后自动跳转；误关窗口会先弹确认']
 };
 const setProcCopy=isDoc=>{const t=isDoc?PROC_TEXT.doc:PROC_TEXT.def;procTitle.textContent=t[0];procHint.textContent=t[1];procNote.textContent=t[2]};
-form.addEventListener('submit',event=>{if(!fileInput.files.length){event.preventDefault();toast('请先选择一份 DOCX / DOC 稿件');dropZone.classList.add('has-error');dropZone.scrollIntoView({behavior:'smooth',block:'center'});return}const legacyDoc=/\.doc$/i.test(fileInput.files[0].name);setProcCopy(legacyDoc);convertButton.disabled=true;convertButton.textContent=legacyDoc?'正在转换 .doc':'正在转换';document.getElementById('processingOverlay').hidden=false});
-window.addEventListener('pageshow',event=>{if(event.persisted){document.getElementById('processingOverlay').hidden=true;convertButton.textContent='开始格式转换';syncSubmit()}});
+let stopProgPoll=null;
+form.addEventListener('submit',event=>{if(!fileInput.files.length){event.preventDefault();toast('请先选择一份 DOCX / DOC 稿件');dropZone.classList.add('has-error');dropZone.scrollIntoView({behavior:'smooth',block:'center'});return}const legacyDoc=/\.doc$/i.test(fileInput.files[0].name);setProcCopy(legacyDoc);convertButton.disabled=true;convertBtnText.textContent=legacyDoc?'正在转换 .doc':'正在转换';const tok=window.newProgressToken?window.newProgressToken():'';const tokInput=document.getElementById('progToken');if(tokInput)tokInput.value=tok;const stEl=document.getElementById('procStage');if(stEl){stEl.hidden=true;stEl.textContent='';}if(window.startProgressPoll&&tok)stopProgPoll=window.startProgressPoll(tok,stEl);document.getElementById('processingOverlay').hidden=false});
+window.addEventListener('pageshow',event=>{if(event.persisted){if(stopProgPoll)stopProgPoll();document.getElementById('processingOverlay').hidden=true;convertBtnText.textContent='开始格式转换';syncSubmit()}});
 const preselect={{ (preselect or '')|tojson }};
 if(preselect){const r=document.querySelector('input[name="journal"][value="'+preselect+'"]');if(r){r.checked=true;r.dispatchEvent(new Event('change'));r.closest('.jcard').scrollIntoView({block:'nearest'})}}
 </script>

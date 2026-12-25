@@ -44,14 +44,15 @@ from docx.text.paragraph import Paragraph
 # 因此失败。显式挂上，两种启动方式行为一致。
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import atomic_io
 import parse_docx
+import render_preflight
 import xmlsafe
 from render_from_ir import (
     DEFAULTS, _sdt_blocks, apply_table, block_text, elem_of, fmt_snapshot,
     head_line_pt, para_runs, run_style, strip_number_prefix, table_snapshot,
     text_locked, tpl_prefix_rx,
 )
-from report_theme import BASE
 from rules_ref import resolvable
 
 ALIGN_DESC = {"center": "居中", "left": "左对齐", "right": "右对齐", "both": "两端对齐"}
@@ -70,19 +71,11 @@ MULTIPLE_RULES = {WD_LINE_SPACING.MULTIPLE, WD_LINE_SPACING.ONE_POINT_FIVE,
 CONSUMED_TYPO = {
     "body", "title", "subtitle", "authors", "abstract", "keywords",
     "abstract_en", "keywords_en", "references", "references_heading",
-    "author_note", "footnote", "title_en",
+    "author_note", "footnote", "title_en", "classification",
 }
 
-# SEMANTIC（render_from_ir）里补录块 → (typography 键, 对齐, 加粗)。
-SEMANTIC = {
-    "affiliations": ("authors", "center", False),
-    "english_authors": ("authors", "center", False),
-    "english_affiliations": ("abstract", "center", False),
-    "classification": ("abstract", "left", False),
-    "english_title": ("title", "center", False),
-    "english_abstract": ("abstract", "both", False),
-    "english_keywords": ("abstract", "both", False),
-}
+# 与 render_from_ir 共用同一份语义块映射（tools/fields_registry.py），避免口径漂移。
+from fields_registry import SEMANTIC
 
 FIX_AUTO = "auto"
 FIX_MANUAL = "manual"
@@ -91,18 +84,13 @@ FIX_INHERITED = "inherited"
 
 
 # ---------------------------------------------------------------- 基础读值
-
-def _ref(rules, *cands):
-    """挑一个能被 rules_ref 解析的规则引用。
-
-    体检条目的 rule 必须真的能落到规则集里的一个值上（DESIGN §6/§8.5 的
-    同一条要求）。候选路径可能因刊而异（有的刊没有 typography.references），
-    逐个试，全落空时退回 journal 根——报告里有个能点开的引用，好过坏引用。
-    """
-    for ref in cands:
-        if ref and resolvable(rules, ref):
-            return ref
-    return "journal"
+# 规则取值与 11 类块期望规格构造已拆至 tools/preflight_specs.py，保留同名导出。
+from preflight_specs import (  # noqa: E402,F401
+    _abstract_spec, _author_note_spec, _authors_spec, _body_line, _body_spec,
+    _caption_spec, _figure_spec, _heading_spec, _latin_spec, _line_def_note,
+    _line_ref, _ref, _reference_spec, _semantic_spec, _table_note_spec,
+    _title_spec,
+)
 
 
 def _align_name(value):
@@ -111,48 +99,6 @@ def _align_name(value):
     name = getattr(value, "name", "")
     return {"LEFT": "left", "CENTER": "center", "RIGHT": "right",
             "JUSTIFY": "both"}.get(name, name.lower())
-
-
-def _body_line(rules):
-    """正文行距目标：与 render_from_ir.main 的开头逐字同口径。
-
-    返回 (倍数, 固定磅值)。倍数为真时固定磅值为 None；固定值缺省时落
-    DEFAULTS["body_line_pt"]（代码约定，报告里要标缺省）。
-    """
-    body = (rules.get("typography") or {}).get("body") or {}
-    ls = body.get("line_spacing") or {}
-    mult = ls.get("value") if ls.get("mode") == "multiple" else None
-    pt = None if mult else (ls.get("value_pt") or ls.get("equivalent_exact_pt")
-                            or DEFAULTS["body_line_pt"][0])
-    return mult, pt
-
-
-def _line_ref(rules, owner, mult, pt, own):
-    """行距条目的规则引用；own=False 表示落到了正文行距/代码缺省上。"""
-    if mult:
-        return _ref(rules, f"{owner}.line_spacing.value", owner)
-    if own:
-        return _ref(rules, f"{owner}.line_spacing.value_pt",
-                    f"{owner}.line_spacing.equivalent_exact_pt", owner)
-    body = "typography.body"
-    body_ls = (rules.get("typography") or {}).get("body", {}).get("line_spacing") or {}
-    if body_ls.get("mode") == "multiple":
-        return _ref(rules, f"{body}.line_spacing.value", body)
-    if body_ls.get("value_pt"):
-        return _ref(rules, f"{body}.line_spacing.value_pt", body)
-    if body_ls.get("equivalent_exact_pt"):
-        return _ref(rules, f"{body}.line_spacing.equivalent_exact_pt", body)
-    return _ref(rules, f"{body}.line_spacing.value_pt~", body)
-
-
-def _line_def_note(rules):
-    """正文行距落到代码缺省时的说明；有明文/实测值时返回空串。"""
-    body_ls = (rules.get("typography") or {}).get("body", {}).get("line_spacing") or {}
-    if body_ls.get("mode") == "multiple":
-        return ""
-    if body_ls.get("value_pt") or body_ls.get("equivalent_exact_pt"):
-        return ""
-    return f"本刊未声明固定行距，取代码缺省值 {DEFAULTS['body_line_pt'][0]:g}pt"
 
 
 # ---------------------------------------------------------------- 结果收集
@@ -522,431 +468,6 @@ def _check_prefix(rep, blk, p, section, level, hd, fix_bad=FIX_AUTO):
             expected, actual, FIX_OK if ok else fix_bad,
             "" if ok else "标题没有本刊要求的编号前缀（排版时会按规则集重新编号）")
 
-
-# ---------------------------------------------------------------- 期望规格
-
-def _body_spec(rules):
-    typo = rules.get("typography") or {}
-    body = typo.get("body") or {}
-    cn = body.get("font_cn")
-    size = body.get("size_pt")
-    latin = body.get("font_latin") or "Times New Roman"
-    mult, pt = _body_line(rules)
-    line = {"mult": mult} if mult else {"pt": pt}
-    indent = body.get("first_line_indent_chars", 2)
-    spec = {}
-    if cn:
-        spec["cn"] = (cn, _ref(rules, "typography.body.font_cn", "typography.body"), "")
-    spec["latin"] = (latin, _ref(rules, "typography.body.font_latin~", "typography.body"),
-                     "" if body.get("font_latin") else "（本刊未声明西文字体，按 Times New Roman）")
-    if size:
-        spec["size"] = (size, _ref(rules, "typography.body.size_pt", "typography.body"), "")
-    spec["align"] = ("both", _ref(rules, "typography.body.align~", "typography.body"),
-                     "", FIX_AUTO)
-    body_ls = body.get("line_spacing") or {}
-    own_line = bool(mult or body_ls.get("value_pt") or body_ls.get("equivalent_exact_pt"))
-    spec["line"] = (line, _line_ref(rules, "typography.body", mult, pt, own_line),
-                    "（" + _line_def_note(rules) + "）" if _line_def_note(rules) else "",
-                    FIX_AUTO)
-    if isinstance(indent, (int, float)):
-        spec["indent"] = (("first_line", float(indent)),
-                          _ref(rules, "typography.body.first_line_indent_chars", "typography.body"),
-                          "", FIX_AUTO)
-    return spec
-
-
-def _heading_spec(rules, level):
-    typo = rules.get("typography") or {}
-    body = typo.get("body") or {}
-    hd = rules.get("headings") or {}
-    lv = hd.get("level1") if level == 1 else (hd.get(f"level{level}") or {})
-    lv = lv or {}
-    inline = level >= 4 and bool(lv.get("inline_with_body"))
-    cn = lv.get("font_cn") or body.get("font_cn")
-    size = lv.get("size_pt") or body.get("size_pt")
-    align = lv.get("align") or ("center" if level == 1 else "left")
-    if inline:
-        # 行内四级标题按正文套版：字体字号行距缩进都取正文，只有编号前缀
-        # 按 level4 模板重写。spec 必须与渲染器同一口径，否则幂等闸会假红。
-        cn = body.get("font_cn")
-        size = body.get("size_pt")
-    mult, pt = _body_line(rules)
-    if mult:
-        line = {"mult": mult}
-        line_ref = _line_ref(rules, "typography.body", mult, pt, False)
-    elif not inline and lv.get("line_multiple") and size:
-        line = {"pt": max(pt or 0, round(size * lv["line_multiple"]))}
-        line_ref = _ref(rules, f"headings.level{level}.line_multiple", f"headings.level{level}")
-    else:
-        line = {"pt": pt}
-        line_ref = _line_ref(rules, "typography.body", mult, pt, False)
-
-    spec = {}
-    cn_ref = (_ref(rules, "typography.body.font_cn", "typography.body") if inline
-              else _ref(rules, f"headings.level{level}.font_cn",
-                        "headings.level1" if level == 1 else f"headings.level{level}~",
-                        "typography.body.font_cn"))
-    if cn:
-        spec["cn"] = (cn, cn_ref, "")
-    size_ref = (_ref(rules, "typography.body.size_pt", "typography.body") if inline
-                else _ref(rules, f"headings.level{level}.size_pt",
-                          "headings.level1" if level == 1 else f"headings.level{level}~",
-                          "typography.body.size_pt"))
-    if size:
-        spec["size"] = (size, size_ref, "")
-    spec["align"] = (align, _ref(rules, f"headings.level{level}.align",
-                                "headings.level1" if level == 1 else f"headings.level{level}~",
-                                "headings.level1"), "", FIX_AUTO)
-    spec["line"] = (line, line_ref, "", FIX_AUTO)
-    bold = False if inline else lv.get("bold", False)
-    if bold is not None:
-        spec["bold"] = (bool(bold),
-                        _ref(rules, "typography.body", "typography.body") if inline
-                        else _ref(rules, f"headings.level{level}.bold",
-                                  "headings.level1" if level == 1 else f"headings.level{level}~"),
-                        "", FIX_AUTO)
-    # 一级标题不缩进；二至四级按 indent_chars，未声明/为 0 时渲染器会清掉缩进。
-    # 行内四级跟正文首行缩进，不是标题自己的 indent_chars。
-    if level == 1:
-        spec["indent"] = (("none", 0.0), _ref(rules, "headings.level1"), "", FIX_AUTO)
-    elif inline:
-        chars = body.get("first_line_indent_chars", 2)
-        spec["indent"] = ((("first_line", float(chars)) if chars else ("none", 0.0)),
-                          _ref(rules, "typography.body.first_line_indent_chars",
-                               "typography.body"), "", FIX_AUTO)
-    else:
-        chars = lv.get("indent_chars")
-        spec["indent"] = ((("first_line", float(chars)) if chars else ("none", 0.0)),
-                          _ref(rules, f"headings.level{level}.indent_chars",
-                              f"headings.level{level}~", "typography.body.first_line_indent_chars"),
-                          "", FIX_AUTO)
-    return spec
-
-
-def _title_spec(rules, which):
-    """主标题/副标题。渲染器固定居中、不加粗；规则集若声明了别的值，
-    偏差只能记 manual——那是渲染器的已知缺口，不能许诺自动修正。"""
-    typo = rules.get("typography") or {}
-    body = typo.get("body") or {}
-    tp = typo.get(which)
-    fallback = []
-    if tp is None:
-        tp = {}
-        fallback = [f"{which}_font_cn", f"{which}_size_pt"]
-    size = tp["size_pt"] if "size_pt" in tp else \
-        (DEFAULTS[f"{which}_size_pt"][0] if which == "subtitle" else
-         DEFAULTS["title_size_pt"][0])
-    cn = tp["font_cn"] if "font_cn" in tp else \
-        (DEFAULTS[f"{which}_font_cn"][0] if which == "subtitle" else
-         DEFAULTS["title_font_cn"][0])
-    decl_align = tp.get("align")
-    decl_bold = tp.get("bold")
-    spec = {}
-    if cn:
-        spec["cn"] = (cn, _ref(rules, f"typography.{which}.font_cn",
-                              f"typography.{which}~", "typography.body.font_cn"),
-                      "（本刊未声明，取代码缺省值）" if "font_cn" in fallback else "")
-    if size:
-        spec["size"] = (size, _ref(rules, f"typography.{which}.size_pt",
-                                  f"typography.{which}~", "typography.body.size_pt"),
-                        "（本刊未声明，取代码缺省值）" if "size_pt" in fallback else "")
-    spec["latin"] = (body.get("font_latin") or "Times New Roman",
-                     _ref(rules, "typography.body.font_latin~", "typography.body"),
-                     "" if body.get("font_latin") else "（本刊未声明西文字体，按 Times New Roman）")
-    if decl_align and decl_align != "center":
-        spec["align"] = (decl_align, _ref(rules, f"typography.{which}.align", f"typography.{which}"),
-                         "；渲染器目前固定居中，排版后需手工核对", FIX_MANUAL)
-    else:
-        spec["align"] = ("center", _ref(rules, f"typography.{which}"), "", FIX_AUTO)
-    if size:
-        line_pt = round(size * DEFAULTS[f"{which}_line_mult"][0])
-        spec["line"] = ({"pt": line_pt}, _ref(rules, f"typography.{which}"),
-                        "（行距按字号×1.5 折算，代码约定）", FIX_AUTO)
-    if decl_bold is True:
-        spec["bold"] = (True, _ref(rules, f"typography.{which}.bold", f"typography.{which}"),
-                        "；渲染器目前固定不加粗，排版后需手工核对", FIX_MANUAL)
-    else:
-        spec["bold"] = (False, _ref(rules, f"typography.{which}"), "", FIX_AUTO)
-    spec["indent"] = (("none", 0.0), _ref(rules, f"typography.{which}"), "", FIX_AUTO)
-    # 主标题字间距：渲染器在 front_matter 的首段读 letter_spacing_pt（副标题
-    # 不读，所以只给 title 建检查项）。0 也是真目标——set_run 会清除已有字间距。
-    if which == "title" and tp.get("letter_spacing_pt") is not None:
-        pts = tp["letter_spacing_pt"]
-        target = int(round(float(pts) * 20)) if pts else None
-        spec["spacing"] = (target,
-                           _ref(rules, "typography.title.letter_spacing_pt",
-                                "typography.title"), "", FIX_AUTO)
-    return spec
-
-
-def _authors_spec(rules):
-    typo = rules.get("typography") or {}
-    body = typo.get("body") or {}
-    au = typo.get("authors") or {}
-    cn = au.get("font_cn", body.get("font_cn"))
-    size = au.get("size_pt") or body.get("size_pt")
-    mult, pt = _body_line(rules)
-    spec = {}
-    if cn:
-        spec["cn"] = (cn, _ref(rules, "typography.authors.font_cn", "typography.body.font_cn"), "")
-    if size:
-        spec["size"] = (size, _ref(rules, "typography.authors.size_pt", "typography.body.size_pt"), "")
-    spec["latin"] = (body.get("font_latin") or "Times New Roman",
-                     _ref(rules, "typography.body.font_latin~", "typography.body"),
-                     "" if body.get("font_latin") else "（本刊未声明西文字体，按 Times New Roman）")
-    if "align" in au and au.get("align"):
-        spec["align"] = (au["align"], _ref(rules, "typography.authors.align",
-                                          "typography.authors~"), "", FIX_AUTO)
-    elif "align" not in au:
-        spec["align"] = ("center", _ref(rules, "typography.authors~", "typography.body"), "", FIX_AUTO)
-    # 渲染器作者行按 1.5 倍字号折算固定行距（代码约定）
-    spec["line"] = ({"pt": max(pt or 0, round(size * DEFAULTS["authors_line_mult"][0]))},
-                    _ref(rules, "typography.authors~", "typography.body"),
-                    "（行距按字号×1.5 折算，代码约定）", FIX_AUTO)
-    spec["bold"] = (False, _ref(rules, "typography.authors~", "typography.body"), "", FIX_AUTO)
-    spec["indent"] = (("none", 0.0), _ref(rules, "typography.authors~", "typography.body"), "", FIX_AUTO)
-    return spec
-
-
-def _semantic_spec(rules, btype):
-    typo = rules.get("typography") or {}
-    body = typo.get("body") or {}
-    key, align, bold = SEMANTIC[btype]
-    tp = typo.get(key) or body
-    size = tp.get("size_pt", body.get("size_pt"))
-    latin = body.get("font_latin") or "Times New Roman"
-    if btype == "english_title":
-        ten = typo.get("title_en")
-        if ten:
-            tp = ten
-            size = ten.get("size_pt", size)
-            align = ten.get("align", align)
-            bold = ten.get("bold", bold)
-            latin = ten.get("font_latin", latin)
-        else:
-            # 没单列英文标题样式的刊：渲染器取「标题与副标题中较小的字号」，
-            # 免得英文标题压过中文标题（render_from_ir 的 english_title 分支）
-            sub = typo.get("subtitle") or {}
-            sub_sz = sub.get("size_pt", size)
-            if isinstance(sub_sz, (int, float)) and isinstance(size, (int, float)):
-                size = min(size, sub_sz)
-    mult, pt = _body_line(rules)
-    line = {"mult": mult} if mult else {"pt": pt}
-    rule = ("typography.title_en" if (btype == "english_title" and typo.get("title_en"))
-            else f"typography.{key}" if typo.get(key) else "typography.body")
-    cn = tp.get("font_cn", body.get("font_cn"))
-    spec = {}
-    if cn:
-        spec["cn"] = (cn, _ref(rules, f"{rule}.font_cn", rule), "")
-    if size:
-        spec["size"] = (size, _ref(rules, f"{rule}.size_pt", rule), "")
-    spec["latin"] = (latin, _ref(rules, f"{rule}.font_latin~", "typography.body.font_latin~",
-                                 "typography.body"),
-                     "" if latin else "")
-    spec["align"] = (align, _ref(rules, f"{rule}.align~", rule), "", FIX_AUTO)
-    spec["line"] = (line, _line_ref(rules, "typography.body", mult, pt, False), "", FIX_AUTO)
-    spec["bold"] = (bool(bold), _ref(rules, f"{rule}.bold~", rule), "", FIX_AUTO)
-    spec["indent"] = (("none", 0.0), _ref(rules, rule), "", FIX_AUTO)
-    return spec
-
-
-def _abstract_spec(rules, btype):
-    typo = rules.get("typography") or {}
-    body = typo.get("body") or {}
-    key = btype
-    absp = typo.get(key) or typo.get("abstract") or {}
-    cn = absp.get("font_cn", body.get("font_cn"))
-    size = absp.get("size_pt", body.get("size_pt"))
-    mult, pt = _body_line(rules)
-    own_ls = (absp.get("line_spacing") or {})
-    own_pt = own_ls.get("value_pt") or own_ls.get("equivalent_exact_pt")
-    if mult:
-        line = {"mult": mult}
-        line_ref = _line_ref(rules, "typography.body", mult, pt, False)
-    elif own_pt:
-        line = {"pt": own_pt}
-        line_ref = _ref(rules, f"typography.{key}.line_spacing.value_pt",
-                        f"typography.{key}.line_spacing.equivalent_exact_pt", f"typography.{key}")
-    else:
-        line = {"pt": pt}
-        line_ref = _line_ref(rules, "typography.body", mult, pt, False)
-    base_rule = (f"typography.{key}" if typo.get(key)
-                 else "typography.abstract" if typo.get("abstract") else "typography.body")
-    spec = {}
-    if cn:
-        spec["cn"] = (cn, _ref(rules, f"{base_rule}.font_cn", base_rule), "")
-    if size:
-        spec["size"] = (size, _ref(rules, f"{base_rule}.size_pt", base_rule), "")
-    spec["latin"] = (body.get("font_latin") or "Times New Roman",
-                     _ref(rules, "typography.body.font_latin~", "typography.body"),
-                     "" if body.get("font_latin") else "（本刊未声明西文字体，按 Times New Roman）")
-    spec["align"] = ("both", _ref(rules, base_rule), "", FIX_AUTO)
-    spec["line"] = (line, line_ref, "", FIX_AUTO)
-    indent = body.get("first_line_indent_chars", 2)
-    if isinstance(indent, (int, float)):
-        spec["indent"] = (("first_line", float(indent)),
-                          _ref(rules, "typography.body.first_line_indent_chars", "typography.body"),
-                          "", FIX_AUTO)
-    return spec
-
-
-def _author_note_spec(rules, p, label):
-    typo = rules.get("typography") or {}
-    body = typo.get("body") or {}
-    an = typo.get("author_note") or {}
-    size = an.get("size_pt") or body.get("size_pt")
-    is_label = block_text(p).strip() == label
-    own_ls = an.get("line_spacing") or {}
-    own_pt = own_ls.get("value_pt") or own_ls.get("equivalent_exact_pt")
-    line_pt = own_pt or round((size or 0) * DEFAULTS["author_note_line_mult"][0], 1)
-    rule = _ref(rules, "typography.author_note", "typography.body")
-    spec = {}
-    if is_label:
-        cn = an.get("label_font_cn", DEFAULTS["author_note_label_font_cn"][0])
-        if cn:
-            spec["cn"] = (cn, _ref(rules, "typography.author_note.label_font_cn~",
-                                  "typography.author_note~", "typography.body.font_cn"),
-                          "（本刊未声明，取代码缺省值）" if "label_font_cn" not in an else "")
-        align = an.get("heading_align", "left") if "heading_align" in an else "left"
-        if align:
-            spec["align"] = (align, _ref(rules, "typography.author_note.heading_align~", rule),
-                             "", FIX_AUTO)
-        indent_chars = an.get("heading_indent_chars") or body.get("first_line_indent_chars", 2)
-    else:
-        cn = an.get("font_cn", body.get("font_cn"))
-        spec["cn"] = (cn, _ref(rules, "typography.author_note.font_cn~", rule, "typography.body"),
-                      "")
-        spec["align"] = ("both", rule, "", FIX_AUTO)
-        indent_chars = body.get("first_line_indent_chars", 2)
-    if size:
-        spec["size"] = (size, _ref(rules, "typography.author_note.size_pt~", rule), "")
-    spec["latin"] = (body.get("font_latin") or "Times New Roman",
-                     _ref(rules, "typography.body.font_latin~", "typography.body"),
-                     "" if body.get("font_latin") else "（本刊未声明西文字体，按 Times New Roman）")
-    if line_pt:
-        spec["line"] = ({"pt": line_pt},
-                        _ref(rules, "typography.author_note.line_spacing.value_pt~", rule),
-                        "" if own_pt else "（行距按字号×1.6 折算，代码约定）", FIX_AUTO)
-    if isinstance(indent_chars, (int, float)) and indent_chars:
-        spec["indent"] = (("first_line", float(indent_chars)),
-                          _ref(rules, "typography.author_note.heading_indent_chars~",
-                              "typography.body.first_line_indent_chars"), "", FIX_AUTO)
-    else:
-        spec["indent"] = (("none", 0.0), rule, "", FIX_AUTO)
-    return spec
-
-
-def _reference_spec(rules):
-    typo = rules.get("typography") or {}
-    body = typo.get("body") or {}
-    ref_tp = typo.get("references") or {}
-    rl = (rules.get("citation") or {}).get("reference_list") or {}
-    cn = ref_tp.get("font_cn", body.get("font_cn"))
-    size = ref_tp.get("size_pt", body.get("size_pt"))
-    mult, pt = _body_line(rules)
-    own_ls = ref_tp.get("line_spacing") or {}
-    own_pt = own_ls.get("value_pt") or own_ls.get("equivalent_exact_pt")
-    if ref_tp.get("line_single"):
-        line = {"mult": 1.0}
-        line_ref = _ref(rules, "typography.references.line_single", "typography.references")
-    elif mult:
-        line = {"mult": mult}
-        line_ref = _line_ref(rules, "typography.body", mult, pt, False)
-    elif own_pt:
-        line = {"pt": own_pt}
-        line_ref = _ref(rules, "typography.references.line_spacing.value_pt",
-                        "typography.references.line_spacing.equivalent_exact_pt",
-                        "typography.references")
-    else:
-        line = {"pt": pt}
-        line_ref = _line_ref(rules, "typography.body", mult, pt, False)
-    spec = {}
-    if cn:
-        spec["cn"] = (cn, _ref(rules, "typography.references.font_cn", "typography.body.font_cn"), "")
-    if size:
-        spec["size"] = (size, _ref(rules, "typography.references.size_pt",
-                                  "typography.body.size_pt"), "")
-    spec["latin"] = (body.get("font_latin") or "Times New Roman",
-                     _ref(rules, "typography.body.font_latin~", "typography.body"),
-                     "" if body.get("font_latin") else "（本刊未声明西文字体，按 Times New Roman）")
-    spec["align"] = ("both", _ref(rules, "typography.references", "typography.body"), "", FIX_AUTO)
-    spec["line"] = (line, line_ref, "", FIX_AUTO)
-    spec["bold"] = (False, _ref(rules, "typography.references", "typography.body"), "", FIX_AUTO)
-    hang = rl.get("hanging_indent_chars")
-    indent_chars = rl.get("indent_chars")
-    if hang:
-        spec["indent"] = (("hanging", float(hang)),
-                          _ref(rules, "citation.reference_list.hanging_indent_chars",
-                              "citation.reference_list"), "", FIX_AUTO)
-    elif indent_chars:
-        spec["indent"] = (("first_line", float(indent_chars)),
-                          _ref(rules, "citation.reference_list.indent_chars",
-                              "citation.reference_list"), "", FIX_AUTO)
-    else:
-        spec["indent"] = (("none", 0.0), _ref(rules, "citation.reference_list", "citation"),
-                          "（本刊未要求条目缩进，排版时会清除）", FIX_AUTO)
-    return spec
-
-
-def _caption_spec(rules):
-    typo = rules.get("typography") or {}
-    body = typo.get("body") or {}
-    tables = rules.get("tables") or {}
-    size = tables["caption_size_pt"] if "caption_size_pt" in tables else body.get("size_pt")
-    font = tables["caption_font_cn"] if "caption_font_cn" in tables \
-        else DEFAULTS["caption_font_cn"][0]
-    mult, pt = _body_line(rules)
-    line = {"mult": mult} if mult else {"pt": pt}
-    spec = {}
-    if font:
-        spec["cn"] = (font, _ref(rules, "tables.caption_font_cn~", "tables.caption_size_pt~",
-                                "tables"),
-                      "（本刊未声明题注字体，取代码缺省值）" if "caption_font_cn" not in tables else "")
-    if size:
-        spec["size"] = (size, _ref(rules, "tables.caption_size_pt~", "tables"), "")
-    spec["latin"] = (body.get("font_latin") or "Times New Roman",
-                     _ref(rules, "typography.body.font_latin~", "typography.body"),
-                     "" if body.get("font_latin") else "（本刊未声明西文字体，按 Times New Roman）")
-    spec["align"] = ("center", _ref(rules, "tables.caption_align~", "tables"), "", FIX_AUTO)
-    spec["line"] = (line, _line_ref(rules, "typography.body", mult, pt, False), "", FIX_AUTO)
-    spec["bold"] = (False, _ref(rules, "tables.caption_font_cn~", "tables"), "", FIX_AUTO)
-    spec["indent"] = (("none", 0.0), _ref(rules, "tables"), "", FIX_AUTO)
-    return spec
-
-
-def _table_note_spec(rules):
-    tables = rules.get("tables") or {}
-    typo = rules.get("typography") or {}
-    body = typo.get("body") or {}
-    layers = tables.get("note_layers") or [{}]
-    first = layers[0] if isinstance(layers[0], dict) else {}
-    size = first["size_pt"] if "size_pt" in first else DEFAULTS["note_size_pt"][0]
-    mult, pt = _body_line(rules)
-    line = {"mult": mult} if mult else {"pt": pt}
-    spec = {}
-    if body.get("font_cn"):
-        spec["cn"] = (body.get("font_cn"),
-                      _ref(rules, "typography.body.font_cn", "typography.body"), "")
-    if size:
-        spec["size"] = (size, _ref(rules, "tables.note_layers", "tables"),
-                        "（本刊未声明表注字号，取代码缺省值）" if "size_pt" not in first else "")
-    spec["latin"] = (body.get("font_latin") or "Times New Roman",
-                     _ref(rules, "typography.body.font_latin~", "typography.body"),
-                     "" if body.get("font_latin") else "（本刊未声明西文字体，按 Times New Roman）")
-    spec["align"] = ("left", _ref(rules, "tables.note_layers", "tables"), "", FIX_AUTO)
-    spec["line"] = (line, _line_ref(rules, "typography.body", mult, pt, False), "", FIX_AUTO)
-    spec["indent"] = (("none", 0.0), _ref(rules, "tables.note_layers", "tables"), "", FIX_AUTO)
-    return spec
-
-
-def _figure_spec(rules):
-    mult, pt = _body_line(rules)
-    spec = {
-        "align": ("center", _ref(rules, "figures"), "", FIX_AUTO),
-        "line": ({"mult": 1.0}, _ref(rules, "figures"), "", FIX_AUTO),
-        "indent": (("none", 0.0), _ref(rules, "figures"), "", FIX_AUTO),
-    }
-    return spec
 
 
 # ---------------------------------------------------------------- 表格
@@ -1350,13 +871,18 @@ def _not_handled(rules):
 
 # ---------------------------------------------------------------- 主流程
 
-def analyze(docx_path, rules):
-    """对一份 docx 做只读版式体检，返回报告字典。"""
+def analyze(docx_path, rules, ir=None):
+    """对一份 docx 做只读版式体检，返回报告字典。
+
+    ir 可选：调用方已用无 AI、无人工纠偏的同源规则解析过时直接传入，
+    避免二次解包与重复运行 parse_docx.parse；省略时行为与旧版完全一致。
+    """
     path = Path(docx_path)
     doc = Document(str(path))
     # ai_cfg 显式关掉：体检不该读本地 AI 配置、更不该联网；解析结果只用来
     # 认块类型，与渲染器的 IR 同源。
-    ir = parse_docx.parse(str(path), ai_cfg={"enabled": False})
+    if ir is None:
+        ir = parse_docx.parse(str(path), ai_cfg={"enabled": False})
     blocks = ir.get("blocks") or []
 
     elems = {}
@@ -1456,10 +982,7 @@ def analyze(docx_path, rules):
             if size:
                 spec["size"] = (size, _ref(rules, "typography.references_heading.size_pt",
                                           "headings.level1.size_pt"), "")
-            spec["latin"] = (body.get("font_latin") or "Times New Roman",
-                             _ref(rules, "typography.body.font_latin~", "typography.body"),
-                             "" if body.get("font_latin") else
-                             "（本刊未声明西文字体，按 Times New Roman）")
+            spec["latin"] = _latin_spec(rules, body)
             spec["align"] = (align, _ref(rules, "typography.references_heading.align",
                                         "headings.level1.align"), "", FIX_AUTO)
             spec["line"] = (line, _line_ref(rules, "typography.body", mult, pt, False), "",
@@ -1598,158 +1121,11 @@ def _fold(raw):
 
 
 # ---------------------------------------------------------------- HTML
+# HTML 报告渲染已拆至 tools/render_preflight.py，这里保留同名薄封装兼容既有调用。
 
-def _fix_label(fix):
-    return {FIX_AUTO: "自动修正", FIX_MANUAL: "需你处理", FIX_OK: "已合规",
-            FIX_INHERITED: "随样式"}.get(fix, fix)
-
-
-def _idx_label(idx):
-    if idx == -1:
-        return "页面"
-    if idx == -2:
-        return "脚注"
-    return str(idx)
-
-
-def render_html(result):
-    """把体检结果渲染成静态 HTML；样式与另两份报告共用 report_theme.BASE。"""
-    st = result["stats"]
-    cov = result["coverage"]
-    auto = [it for it in result["items"] if it["fix"] == FIX_AUTO]
-    manual = [it for it in result["items"] if it["fix"] == FIX_MANUAL]
-
-    def rows(items):
-        return "".join(
-            f'<tr><td class="pos">{html.escape(_idx_label(it["idx"]))}'
-            f'<span class="blk">{html.escape(it.get("block", ""))}</span></td>'
-            f'<td>{html.escape(it["property"])}</td>'
-            f'<td class="exp">{html.escape(str(it["expected"]))}</td>'
-            f'<td class="act">{html.escape(str(it["actual"]))}</td>'
-            f'<td class="note">{html.escape(it.get("note", ""))}'
-            f'<code class="ref">{html.escape(it.get("rule", ""))}</code></td></tr>'
-            for it in items)
-
-    dev_html = ""
-    if auto:
-        dev_html += ('<section><h2>自动修正（排版时会按本刊要求改动）</h2>'
-                     '<table><tr><th>位置</th><th>属性</th><th>本刊要求</th>'
-                     '<th>输入稿现状</th><th>说明</th></tr>'
-                     + rows(auto) + '</table></section>')
-    if manual:
-        dev_html += ('<section class="warn"><h2>需你处理（本工具不修）</h2>'
-                     '<p class="meta">这些项渲染器没有对应分支，或规则集声明了但'
-                     '渲染器不消费。排版不会替你改，请按「本刊要求」手工核对。</p>'
-                     '<table><tr><th>位置</th><th>属性</th><th>本刊要求</th>'
-                     '<th>输入稿现状</th><th>说明</th></tr>'
-                     + rows(manual) + '</table></section>')
-    if not (auto or manual):
-        dev_html = ('<section><h2>偏差</h2><p class="empty">'
-                    '没有发现需要修正的显式版式偏差。</p></section>')
-
-    nh_html = ""
-    if result["not_handled"]:
-        nh_html = ('<section><h2>本工具不处理的项（不写成「已检查」）</h2>'
-                   '<div class="glist">'
-                   + "".join(
-                       f'<div class="grow"><span class="gname">{html.escape(x["property"])}</span>'
-                       f'<span class="gnote">{html.escape(x["note"])}</span>'
-                       f'<code class="ref">{html.escape(x["rule"])}</code></div>'
-                       for x in result["not_handled"])
-                   + '</div></section>')
-
-    uc_html = ""
-    if result["unchecked"]:
-        uc_html = ('<section><h2>未检查（说明原因，不假装看过）</h2>'
-                   '<table><tr><th>位置</th><th>块</th><th>原因</th></tr>'
-                   + "".join(
-                       f'<tr><td class="pos">{html.escape(_idx_label(u.get("idx")))}</td>'
-                       f'<td>{html.escape(u.get("block", ""))}</td>'
-                       f'<td class="note">{html.escape(u.get("reason", ""))}</td></tr>'
-                       for u in result["unchecked"])
-                   + '</table></section>')
-
-    # 合规/随样式按属性汇总，让用户看得出「哪些项真的核对过」
-    agg = {}
-    for it in result["items"]:
-        if it["fix"] in (FIX_OK, FIX_INHERITED):
-            key = (it["section"], it["property"], _fix_label(it["fix"]))
-            agg[key] = agg.get(key, 0) + it.get("count", 1)
-    agg_html = "".join(
-        f'<tr><td>{html.escape(sec)}</td><td>{html.escape(prop)}</td>'
-        f'<td>{html.escape(label)}</td><td class="num">{n}</td></tr>'
-        for (sec, prop, label), n in sorted(agg.items()))
-
-    verdict = ("输入稿没有需要自动修正的显式偏差。"
-               if not auto else
-               f"有 {len(auto)} 项会在排版时自动修正。")
-    if manual:
-        verdict += f"另有 {len(manual)} 项本工具不修，需手工核对。"
-
-    return f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>版式体检 · {html.escape(result['source'])} → {html.escape(result['journal'])}</title>
-<style>{BASE}
-.kpi{{display:flex;margin:0 0 20px;background:var(--surface);border:1px solid var(--line);
-border-radius:14px;overflow:hidden}}
-.kpi>div{{flex:1;padding:15px 18px;border-left:1px solid var(--line2);min-width:0}}
-.kpi>div:first-child{{border-left:none}}
-.kpi b{{display:block;font-size:22px;font-weight:600;color:var(--dark);line-height:1.3;
-font-variant-numeric:tabular-nums;letter-spacing:.5px}}
-.kpi span{{display:block;font-size:12px;color:var(--ink3);margin-top:3px}}
-.kpi .hl-auto b{{color:var(--accent)}} .kpi .hl-manual b{{color:var(--gold)}}
-.kpi .hl-unchecked b{{color:var(--ink3)}}
-.cov{{margin:9px 0 0;font-size:12.5px;color:var(--ink3);line-height:1.7}}
-.meta{{color:var(--ink2);font-size:12.5px;margin:0 0 10px;line-height:1.8}}
-.pos{{color:var(--ink3);font-variant-numeric:tabular-nums;white-space:nowrap;width:88px;
-font-size:12.5px}}
-.pos .blk{{display:block;font-size:10.5px;color:#8b9a94;margin-top:1px}}
-.exp{{color:var(--accent);font-size:12.5px}}
-.act{{color:var(--danger);font-size:12.5px}}
-.note{{color:var(--ink2);font-size:12.5px;line-height:1.75}}
-.ref{{display:block;margin-top:3px;font-size:11px;color:var(--ink3);letter-spacing:.2px}}
-.num{{font-variant-numeric:tabular-nums;white-space:nowrap}}
-.empty{{color:var(--ink3);font-size:13px;padding:4px 0}}
-.glist{{font-size:13px}}
-.grow{{padding:8px 0;border-top:1px solid var(--line2);line-height:1.75}}
-.grow:first-child{{border-top:none}}
-.gname{{font-weight:500;margin-right:9px}}
-.gnote{{color:var(--ink2);font-size:12.5px}}
-@media(max-width:680px){{
-  .kpi{{flex-wrap:wrap}}.kpi>div{{flex:1 1 48%;border-left:none;border-top:1px solid var(--line2)}}
-  .kpi>div:nth-child(-n+2){{border-top:none}}
-}}
-</style></head><body><div class="wrap">
-<header>
-  <h1>版式体检 · {html.escape(result['source'].replace('.docx', ''))}</h1>
-  <p class="sub">目标期刊：<strong>{html.escape(result['journal'])}</strong>
-  · 只读检查，未修改稿件任何字节</p>
-  <p class="meta">{html.escape(cov['text'])}</p>
-</header>
-<div class="kpi">
-  <div class="hl-auto"><b>{st[FIX_AUTO]}</b><span>自动修正（项）</span></div>
-  <div class="hl-manual"><b>{st[FIX_MANUAL]}</b><span>需你处理（项）</span></div>
-  <div><b>{st[FIX_OK]}</b><span>已合规（项）</span></div>
-  <div class="hl-unchecked"><b>{st['unchecked']}</b><span>未检查（块）</span></div>
-</div>
-<p class="cov">{html.escape(verdict)}　随样式（未显式设置、无法凭直接格式断言）{st[FIX_INHERITED]} 项。</p>
-{dev_html}
-{nh_html}
-{uc_html}
-<section><h2>已核对且合规 / 随样式的项</h2>
-<table><tr><th>分区</th><th>属性</th><th>结论</th><th>数量</th></tr>
-{agg_html or '<tr><td colspan="4" class="empty">没有可汇总的项</td></tr>'}
-</table></section>
-<footer>
-  本报告只读取版式，不修改稿件；偏差判定只针对「显式设置且与本刊要求不符」的项<br>
-  未显式设置的字体字号记为「随样式」，排版时渲染器仍会按本刊要求显式写入
-</footer>
-</div></body></html>"""
-
-
-# 与另外两份报告（compliance_report / render_audit）的 render 同名，
-# app 侧统一按 `render(result)` 调用即可；详细名字保留给直接 import 的场景。
-render = render_html
+_fix_label = render_preflight.fix_label
+_idx_label = render_preflight.idx_label
+render_html = render_preflight.render_html
 
 
 # ---------------------------------------------------------------- CLI
@@ -1760,6 +1136,7 @@ def main(argv=None):
     ap.add_argument("ruleset", help="目标期刊规则集 .json")
     ap.add_argument("-o", "--out", required=True, help="输出 preflight.json")
     ap.add_argument("--html", help="另存 HTML 报告")
+    ap.add_argument("--ir", help="复用已解析的 IR JSON（须为无 AI 改动的同源解析结果）")
     a = ap.parse_args(argv)
 
     try:
@@ -1771,18 +1148,26 @@ def main(argv=None):
     if not Path(a.docx).is_file():
         print(f"失败：找不到稿件 {a.docx}", file=sys.stderr)
         return 1
+    ir_data = None
+    if a.ir:
+        try:
+            ir_data = json.loads(Path(a.ir).read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 —— 坏 IR 点名报错
+            print(f"失败：IR {a.ir} 读取失败：{type(exc).__name__}: {exc}",
+                  file=sys.stderr)
+            return 1
 
     try:
-        result = analyze(a.docx, rules)
+        result = analyze(a.docx, rules, ir=ir_data)
     except Exception as exc:  # noqa: BLE001 —— 用户拿到的应是结论，不是 traceback
         print(f"失败：体检未完成：{type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
 
     out = Path(a.out)
-    out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_io.write_text(out, json.dumps(result, ensure_ascii=False, indent=2))
     print(f"已生成: {out}")
     if a.html:
-        Path(a.html).write_text(render_html(result), encoding="utf-8")
+        atomic_io.write_text(Path(a.html), render_html(result))
         print(f"已生成: {a.html}")
     st = result["stats"]
     print(f"  自动修正 {st[FIX_AUTO]} · 需你处理 {st[FIX_MANUAL]} · "

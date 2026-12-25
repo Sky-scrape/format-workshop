@@ -38,7 +38,7 @@ python tools/build_journal.py rules/journal/{id}.json
 2. 生成草稿：
 
    ```bash
-   python tools/extract_journal.py 投稿须知.pdf -o rules/journal/{id}.json
+   python tools/extract_journal.py 投稿须知.pdf --id {id} -o rules/journal/{id}.json
    ```
 
 3. **人工逐条核对草稿**。自动提取只能省掉录入，不能省掉判断——字号行距这类版式要求，投稿须知里往往根本不写，得从已发表论文反推

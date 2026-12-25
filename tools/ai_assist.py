@@ -29,9 +29,12 @@
 本地 Ollama 的 /v1）。默认 `enabled: false`——不配就不联网。
 """
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import ipaddress
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -53,6 +56,10 @@ DEFAULTS = {
     "base_url": "",
     "api_key": "",
     "model": "",
+    # 按任务分级路由（留空时统一回退到主模型 model）
+    "model_fast": "",
+    "model_reasoning": "",
+    "model_vision": "",
     "timeout": 60,
     "batch_size": 60,
     "max_blocks": 300,
@@ -60,10 +67,16 @@ DEFAULTS = {
     "send_mode": "snippet",
     "snippet_chars": 60,
     "retries": 1,
+    "cache_enabled": True,
+    "privacy_redact": True,
     # 内网端点 opt-in：默认拒绝私网地址，确有内网模型服务才在
     # config/ai.json 显式设 true（_validate_endpoint 读这个键）
     "allow_lan_endpoint": False,
 }
+
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_CN_PHONE_RE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
+_FUND_NO_RE = re.compile(r"(?<![A-Za-z0-9])(?:[A-Z]{0,3}\d{7,10}[A-Z]?)(?![A-Za-z0-9])")
 
 # 允许 AI 判定的类型。table / figure / equation* 是结构性块，由 XML 直判，
 # AI 不得染指——它看不到单元格，猜"这不是表格"只会把表格改坏。
@@ -179,7 +192,7 @@ def save_config(values):
         if k in DEFAULTS and v is not None:
             raw[k] = v
     # 原子写：硬杀不留半截 JSON（load_config 读到坏文件按缺失兜底，
-    # 但那等于配置静默回默认——写侧别再生产半截文件，D-14）
+    # 但那等于配置静默回默认——写侧别再生产半截文件）
     import atomic_io
     atomic_io.write_text(
         CONFIG_PATH, json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
@@ -247,6 +260,74 @@ def text_unchanged(before, after):
     return before == after
 
 
+def resolve_model(cfg, task="default"):
+    """按任务类型选择对应模型（fast / reasoning / vision），未配时回退主模型。"""
+    cfg = cfg or {}
+    key = {"fast": "model_fast", "reasoning": "model_reasoning", "vision": "model_vision"}.get(task, "")
+    if key and str(cfg.get(key) or "").strip():
+        return str(cfg[key]).strip()
+    return str(cfg.get("model") or "").strip()
+
+
+def is_local_endpoint(url):
+    host = (urlparse(str(url or "")).hostname or "").strip().lower()
+    return host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost")
+
+
+def redact_pii(text):
+    """发往云端前将邮箱、手机号、基金项目编号替换为可逆占位符，保护作者隐私。"""
+    if not text:
+        return "", {}
+    mapping = {}
+
+    def _sub(pattern, prefix, src):
+        idx = 0
+
+        def _rep(m):
+            nonlocal idx
+            val = m.group(0)
+            for k, v in mapping.items():
+                if v == val:
+                    return k
+            idx += 1
+            tok = f"[{prefix}_{idx}]"
+            mapping[tok] = val
+            return tok
+
+        return pattern.sub(_rep, src)
+
+    out = _sub(_EMAIL_RE, "EMAIL", str(text))
+    out = _sub(_CN_PHONE_RE, "PHONE", out)
+    out = _sub(_FUND_NO_RE, "FUND", out)
+    return out, mapping
+
+
+def restore_pii(text, mapping):
+    if not text or not mapping:
+        return text
+    out = str(text)
+    for tok, orig in mapping.items():
+        out = out.replace(tok, orig)
+    return out
+
+
+def detect_ollama_models(base_url="http://127.0.0.1:11434", timeout=2.0):
+    """探测本机 Ollama 已安装模型列表（零外发，失败静默返回空列表）。"""
+    root = str(base_url or "http://127.0.0.1:11434").rstrip("/")
+    if root.endswith("/v1"):
+        root = root[:-3]
+    url = root + "/api/tags"
+    try:
+        _validate_endpoint({"allow_lan_endpoint": False}, url)
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        models = data.get("models") if isinstance(data, dict) else []
+        return [str(m.get("name")) for m in models if isinstance(m, dict) and m.get("name")]
+    except Exception:
+        return []
+
+
 # ---------------------------------------------------------------- 请求
 
 def _check_ip(cfg, addr, host):
@@ -269,7 +350,7 @@ def _validate_endpoint(cfg, url):
     内网第三方服务，默认不发；确有内网模型服务时在 config/ai.json 设
     "allow_lan_endpoint": true。
 
-    域名不能只看字面量就放行（F2-4）：DNS 可把看似常规的域名解析到私网。
+    域名不能只看字面量就放行：DNS 可把看似常规的域名解析到私网。
     这里对 getaddrinfo 返回的全部地址逐一按同一口径判定，任一不过即拒。
     解析与连接之间仍有换址（rebinding）竞态窗口，彻底封死需要绑定首次
     解析的 IP 直连，本地工具暂不做这一层。
@@ -299,7 +380,7 @@ def _validate_endpoint(cfg, url):
 
 
 class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
-    """30x 重定向的每一跳都复跑端点守卫（F2-4）。
+    """30x 重定向的每一跳都复跑端点守卫。
 
     urlopen 默认跟随重定向且只校验初始 URL，公网端点可借一跳 302 把请求
     （连同凭据头）转投私网地址；守卫挂在这里逐跳执行，非 http(s) 的跳转
@@ -327,29 +408,52 @@ def _post(cfg, payload, timeout):
         return json.loads(r.read().decode("utf-8"))
 
 
-def _chat(cfg, messages, max_tokens=2048):
+def _chat(cfg, messages, max_tokens=2048, *, json_mode=True, task="default", cache_dir=None):
     """调一次模型。返回文本内容；失败抛异常由上层统一兜。
 
-    max_tokens 默认 2048（标签批的输出很小，维持原值不变）；事实抽取这类
-    要求逐键输出值+逐字引文的长应答由调用方传更大的值，否则密稿在 2048
-    处被截成半截 JSON（F52）。
+    支持任务级模型路由、可选 JSON 结构化模式与 SQLite 响应缓存；默认参数完全兼容既有调用。
     """
+    model = resolve_model(cfg, task) or cfg["model"]
+    cache_key = ""
+    if cache_dir and cfg.get("cache_enabled", True):
+        raw_key = json.dumps(
+            {"m": model, "t": task, "j": bool(json_mode), "msg": messages},
+            ensure_ascii=False, sort_keys=True,
+        )
+        cache_key = hashlib.sha1(raw_key.encode("utf-8")).hexdigest()
+        try:
+            import state_db
+            hit = state_db.get_ai_cache(cache_dir, cache_key)
+            if hit is not None:
+                return hit
+        except Exception:
+            pass
+
     payload = {
-        "model": cfg["model"],
+        "model": model,
         "messages": messages,
         "temperature": 0,
         "stream": False,
         "max_tokens": max_tokens,
-        "response_format": {"type": "json_object"},
     }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     try:
-        return _post(cfg, payload, cfg["timeout"])["choices"][0]["message"]["content"]
+        content = _post(cfg, payload, cfg["timeout"])["choices"][0]["message"]["content"]
     except urllib.error.HTTPError as e:
         # 部分端点不认 response_format，去掉再试一次
-        if e.code in (400, 404, 422):
+        if json_mode and e.code in (400, 404, 422):
             payload.pop("response_format", None)
-            return _post(cfg, payload, cfg["timeout"])["choices"][0]["message"]["content"]
-        raise
+            content = _post(cfg, payload, cfg["timeout"])["choices"][0]["message"]["content"]
+        else:
+            raise
+    if cache_key and cache_dir and content:
+        try:
+            import state_db
+            state_db.set_ai_cache(cache_dir, cache_key, model, task, content)
+        except Exception:
+            pass
+    return content
 
 
 def _parse_labels(text):
@@ -428,7 +532,7 @@ def propose_types(blocks, cands, cfg=None, log=None, trace=None):
     trace（可选）：传入一个 dict，函数往里写本次截断情况——
     {"truncated": bool, "dropped": int, "kept": int}。候选超过 max_blocks
     时并不是「跳过 AI」，而是只标前 max_blocks 块、其余留在规则路径
-    （F50：旧日志说「AI 跳过」，与实际相反，且被截的块无处留痕）。
+    （旧日志说「AI 跳过」，与实际相反，且被截的块无处留痕）。
     """
     # 调用方可能只传部分键（网页表单就没带 batch_size），这里统一补齐，
     # 否则 cfg["max_blocks"] 会 KeyError——库函数不该假设调用方给全了配置
@@ -451,26 +555,53 @@ def propose_types(blocks, cands, cfg=None, log=None, trace=None):
         trace["dropped"] = 0
         trace["kept"] = len(cands)
 
-    out = {}
+    sys_prompt = SYSTEM_PROMPT
+    # 动态 Few-shot 闭环：注入用户历史手工纠偏过的典型边界样本
+    fewshot = cfg.get("_fewshot") or []
+    if fewshot:
+        ex_lines = [f"- 「{x['snippet']}」 -> {x['type']}" for x in fewshot[:5] if x.get("snippet") and x.get("type")]
+        if ex_lines:
+            sys_prompt = sys_prompt + "\n\n参考该作者历史确认过的同类边界段落：\n" + "\n".join(ex_lines)
+
+    do_redact = bool(cfg.get("privacy_redact", True)) and not is_local_endpoint(cfg.get("base_url"))
     size = cfg["batch_size"]
-    for start in range(0, len(cands), size):
-        chunk = cands[start:start + size]
+    chunks = [cands[s:s + size] for s in range(0, len(cands), size)]
+
+    def _run_chunk(chunk):
         items = _candidate_payload(blocks, chunk, cfg)
+        user_text = json.dumps({"blocks": items}, ensure_ascii=False, separators=(",", ":"))
+        if do_redact:
+            user_text, _ = redact_pii(user_text)
         messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": json.dumps(
-                {"blocks": items}, ensure_ascii=False, separators=(",", ":"))},
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_text},
         ]
         for attempt in range(int(cfg.get("retries", 1)) + 1):
             try:
-                out.update(_parse_labels(_chat(cfg, messages)))
-                break
+                return _parse_labels(_chat(cfg, messages)), None
             except Exception as e:
                 if attempt >= int(cfg.get("retries", 1)):
-                    if log:
-                        log(f"AI 调用失败，退回纯规则路径：{type(e).__name__}: {e}")
-                    return out
+                    return {}, e
                 time.sleep(1.5)
+        return {}, None
+
+    out = {}
+    if len(chunks) == 1:
+        res, err = _run_chunk(chunks[0])
+        if err is not None:
+            if log:
+                log(f"AI 调用失败，退回纯规则路径：{type(err).__name__}: {err}")
+            return out
+        out.update(res)
+        return out
+
+    with ThreadPoolExecutor(max_workers=min(3, len(chunks))) as pool:
+        for res, err in pool.map(_run_chunk, chunks):
+            if err is not None:
+                if log:
+                    log(f"AI 批次调用失败，部分退回规则路径：{type(err).__name__}: {err}")
+                continue
+            out.update(res)
     return out
 
 

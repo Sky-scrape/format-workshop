@@ -7,14 +7,23 @@
 display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap}
 .hist-head h1{font-family:"Songti SC",SimSun,serif;font-size:var(--fs-page);font-weight:600;margin:0 0 6px}
 .hist-head p{font-size:var(--fs-body);color:var(--ink3);margin:0;line-height:1.9}
-.hist-table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);
-border-radius:14px;overflow:hidden}
+.hist-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.hist-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.hist-tab{display:inline-block;padding:6px 12px;border:1px solid var(--line);border-radius:999px;font-size:var(--fs-aux);color:var(--ink2);background:#fff;text-decoration:none}
+.hist-tab:hover{border-color:#b8c7be;color:var(--ink)}
+.hist-tab.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500}
+.hist-search{display:flex;gap:6px;align-items:center}
+.hist-search input{border:1px solid var(--line);border-radius:8px;padding:7px 11px;font-size:var(--fs-aux);min-width:210px;outline:none;background:#fff;color:var(--ink)}
+.hist-search input:focus{border-color:#a9c8ba}
+.hist-table-wrap{border:1px solid var(--line);border-radius:14px;background:#fff;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.hist-table{width:100%;border-collapse:collapse;background:#fff}
 .hist-table th{text-align:left;font-size:var(--fs-aux);font-weight:500;color:var(--ink3);
-padding:11px 16px;background:var(--soft);border-bottom:1px solid var(--line)}
+padding:11px 16px;background:var(--soft);border-bottom:1px solid var(--line);white-space:nowrap}
 .hist-table td{padding:12px 16px;font-size:var(--fs-body);border-top:1px solid var(--line2);vertical-align:middle}
 .hist-table tr:hover td{background:#fbfdfb}
 .hist-table td.name{font-weight:500;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hist-table td.dim{color:var(--ink3);font-size:var(--fs-aux)}
+.hist-table td.dim{color:var(--ink3);font-size:var(--fs-aux);white-space:nowrap}
+.hist-table td.acts{white-space:nowrap}
 .hist-table a.act{color:var(--accent);font-size:var(--fs-aux);margin-right:12px}
 .hist-table a.act:hover{text-decoration:underline}
 .hist-table form.del{display:inline;margin-left:12px}
@@ -22,40 +31,64 @@ padding:11px 16px;background:var(--soft);border-bottom:1px solid var(--line)}
 font-size:var(--fs-aux);cursor:pointer}
 .hist-table button.act:hover{text-decoration:underline}
 .empty{padding:60px;text-align:center;color:var(--ink3);font-size:var(--fs-body)}
+@media(max-width:700px){.hist-shell{padding:20px 14px 50px}.hist-table th,.hist-table td{padding:10px 11px}}
 </style>
 {% endblock %}
 {% block body %}
 <div class="hist-shell">
   <div class="hist-head">
     <div><h1>最近的转换</h1>
-      <p>只列本机 outputs/web 里还留着的任务（安装目录不可写时在 %LocalAppData%\格式工坊），超过 24 小时会自动清理。</p></div>
+      <p>默认保留 24 小时后自动清理；点击「置顶保留」可长期留存，覆盖返修与复查周期。</p></div>
     <a class="btn" href="/workspace">新建转换</a>
   </div>
+  {% if total_count or q or (status and status != 'all') %}
+  <div class="hist-bar">
+    <div class="hist-tabs">
+      {% for key, lbl in [('all', '全部'), ('pinned', '已置顶'), ('rendered', '已完成'), ('details', '待补录'), ('failed', '失败')] %}
+      <a class="hist-tab{{ ' on' if (status or 'all') == key else '' }}" href="/history?status={{ key }}{% if q %}&q={{ q|urlencode }}{% endif %}">{{ lbl }}</a>
+      {% endfor %}
+    </div>
+    <form class="hist-search" method="get" action="/history">
+      <input type="hidden" name="status" value="{{ status or 'all' }}">
+      <input type="search" name="q" value="{{ q or '' }}" placeholder="按稿件名或期刊搜索…" aria-label="搜索转换记录">
+      <button class="btn btn-light btn-sm" type="submit">搜索</button>
+    </form>
+  </div>
+  {% endif %}
   {% if rows %}
+  <div class="hist-table-wrap">
   <table class="hist-table">
     <thead><tr><th>稿件</th><th>目标期刊</th><th>状态</th><th>时间</th><th></th></tr></thead>
     <tbody>
       {% for r in rows %}
       <tr>
-        <td class="name" title="{{ r.original }}">{{ r.original }}</td>
+        <td class="name" title="{{ r.original }}">
+          {% if r.pinned %}<span class="tag t-part" style="margin-right:6px">置顶</span>{% endif %}{{ r.original }}
+        </td>
         <td>{{ r.journal }}</td>
         <td class="dim">
           {% if r.stage == 'rendered' %}{{ r.audit }} 条改动
           {% elif r.failed or r.parse_failed %}失败
           {% else %}待补录{% endif %}</td>
         <td class="dim">{{ r.created or '—' }}</td>
-        <td>
+        <td class="acts">
           {% if r.stage == 'rendered' %}
           <a class="act" href="/result/{{ r.job }}">查看结果</a>
-          <a class="act" href="/job/{{ r.job }}/download/docx">下载成品</a>
+          {% if r.has_anon %}<a class="act" href="/job/{{ r.job }}/download/docx-anon">匿名稿</a>{% endif %}
+          <a class="act" href="/job/{{ r.job }}/download/docx">署名稿</a>
           {% elif r.failed or r.parse_failed %}
-          {# 失败任务没有补录可言：出路是失败页（含「重新上传」/换刊重试），不是再失败一遍（S3） #}
+          {# 失败任务没有补录可言：出路是失败页（含「重新上传」/换刊重试），不是再失败一遍 #}
           <a class="act" href="/job/{{ r.job }}/failed">查看失败原因</a>
           {% else %}
           <a class="act" href="/job/{{ r.job }}/details">继续补录</a>
           {% endif %}
+          <button type="button" class="act js-open-job-dir" data-job="{{ r.job }}" hidden style="background:none;border:0;padding:0;color:var(--ink2);font-size:var(--fs-aux);cursor:pointer;margin-right:10px">打开目录</button>
+          <form style="display:inline;margin-right:8px" method="post" action="/job/{{ r.job }}/pin">
+            <button class="pin-btn {{ 'on' if r.pinned else '' }}" type="submit" title="{{ '取消置顶（恢复 24 小时自动清理）' if r.pinned else '置顶保留（免受 24 小时自动清理）' }}">{{ '已置顶' if r.pinned else '置顶保留' }}</button>
+          </form>
           <form class="del" method="post" action="/job/{{ r.job }}/delete"
-                onsubmit="return confirm('删除这条记录？稿件名、成品与审计会一并删除，不可恢复。')">
+                data-confirm="删除这条记录？稿件名、成品与审计会一并删除，不可恢复。"
+                data-confirm-title="删除转换记录" data-confirm-ok="确认删除">
             <button class="act" type="submit">删除</button>
           </form>
         </td>
@@ -63,8 +96,31 @@ font-size:var(--fs-aux);cursor:pointer}
       {% endfor %}
     </tbody>
   </table>
+  </div>
+  {% elif total_count %}
+  <div class="empty">没有符合当前筛选条件的记录。<a href="/history" style="color:var(--accent);margin-left:8px">清除筛选</a></div>
   {% else %}
   <div class="empty">还没有转换记录。上传一份 DOCX 开始吧。</div>
   {% endif %}
 </div>
+{% endblock %}
+{% block script %}
+<script>
+(function(){
+  function revealDesktopDir(){
+    var api = window.pywebview && window.pywebview.api;
+    if (!api || !api.open_job_folder) return;
+    document.querySelectorAll('.js-open-job-dir').forEach(function(btn){
+      btn.hidden = false;
+      if (btn.dataset.dirBound === '1') return;
+      btn.dataset.dirBound = '1';
+      btn.addEventListener('click', function(){
+        api.open_job_folder(btn.dataset.job);
+      });
+    });
+  }
+  if (window.__shellReady) revealDesktopDir();
+  window.addEventListener('shell:ready', revealDesktopDir);
+})();
+</script>
 {% endblock %}

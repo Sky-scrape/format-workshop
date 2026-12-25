@@ -32,45 +32,14 @@ from docx.text.paragraph import Paragraph
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from docx_meta import sanitize_docx
+from fields_registry import (
+    FIELD_SPEC,
+    FOOTER_FIELDS_INJECT as FOOTER_FIELDS,
+    FOOTER_PLACEMENT,
+    LABEL_KEY,
+)
 
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
-
-# 展示顺序即插入顺序。字段 → (块类型, 语言, 锚点候选)
-# 锚点写成 (类型, 语言)，因为同一类型可能同时存在中英两套（如分类号）
-FIELD_SPEC = [
-    ("affiliation_zh", "affiliations", "zh", [("front_matter", "zh")]),
-    ("classification", "classification", "zh", [("keywords", "zh"), ("abstract", "zh")]),
-    ("english_title", "english_title", "en",
-     [("classification", "zh"), ("keywords", "zh"), ("abstract", "zh")]),
-    ("english_authors", "english_authors", "en",
-     [("english_title", "en"), ("front_matter", "zh")]),
-    ("english_affiliation", "english_affiliations", "en",
-     [("english_authors", "en"), ("english_title", "en")]),
-    ("english_abstract", "english_abstract", "en",
-     [("english_affiliations", "en"), ("english_title", "en")]),
-    ("english_keywords", "english_keywords", "en",
-     [("english_abstract", "en"), ("english_title", "en")]),
-    ("english_classification", "classification", "en",
-     [("english_keywords", "en"), ("english_abstract", "en"), ("english_title", "en")]),
-]
-
-FOOTER_FIELDS = [("funding", "基金项目："), ("author_bio", "作者简介："),
-                 ("corresponding", "通讯作者：")]
-# 首页脚注字段 → personal_fields 里对应的字段 id，用来判断该刊是否要求改放别处
-FOOTER_PLACEMENT = {"funding": "funding_info", "author_bio": "author_bio",
-                    "corresponding": "corresponding_author"}
-
-# 注入块 → 规则集 blocks 里的声明，用来取该刊规定的标签（Abstract：/ Key words：/ JEL分类号：）
-LABEL_KEY = {
-    ("affiliations", "zh"): ("affiliations", None),
-    ("classification", "zh"): ("classification_code", None),
-    ("classification", "en"): ("classification_code", "en"),
-    ("english_title", "en"): ("title", "en"),
-    ("english_authors", "en"): ("authors", "en"),
-    ("english_affiliations", "en"): ("affiliations", "en"),
-    ("english_abstract", "en"): ("abstract", "en"),
-    ("english_keywords", "en"): ("keywords", "en"),
-}
 
 def blang(b):
     """IR 块的语言：english_* 一律视为英文，其余看 lang 字段，默认中文。"""
@@ -434,8 +403,8 @@ def main():
         if el is None:
             # idx 越出 body 子元素范围（IR 与 docx 失配）的块会整块从
             # filled.ir.json 里消失：致谢、基金这类块丢了，匿名工具和
-            # 合规报告就永久看不见它们——匿名稿会留着致谢段且审计零痕迹
-            # （F4-8）。注入失败有 [skip] 告警，这里同样不能静默。
+            # 合规报告就永久看不见它们——匿名稿会留着致谢段且审计零痕迹。
+            # 注入失败有 [skip] 告警，这里同样不能静默。
             dropped.append(f"{b['type']}：「{(b.get('text') or '')[:20]}」(idx={b['idx']})")
             continue
         nb = dict(b)

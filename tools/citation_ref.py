@@ -65,7 +65,7 @@ def _math_context(text, m):
 def _interval_before(text, m):
     """多数字括号左边是否紧贴着「取值/区间/范围…」（含「取值在」这类词+系词）。"""
     before = text[max(0, m.start() - 8):m.start()].rstrip()
-    return any(before.endswith(w) or before.endswith(w + t)
+    return any(before.endswith((w, w + t))
                for w in INTERVAL_WORDS for t in INTERVAL_TAIL)
 
 
@@ -120,12 +120,12 @@ ITEM = re.compile(
     r"(?P<authors>.+?)[.．]\s*"
     r"(?P<title>.+?)"
     r"\[(?P<kind>[A-Z]+(?:/[A-Z]+)?)\]"
-    r"[.．]?\s*(?P<rest>.*)$", re.S)
+    r"[.．]?\s*(?P<rest>.*)$", re.DOTALL)
 
 # 期刊出处：刊名, 年, 卷(期): 起-止
 JOURNAL = re.compile(
     r"^(?P<journal>.+?)[,，]\s*(?P<year>(?:19|20)\d{2})\s*"
-    r"(?:[,，]\s*(?P<tail>.*))?$", re.S)
+    r"(?:[,，]\s*(?P<tail>.*))?$", re.DOTALL)
 
 VOLUME = re.compile(
     r"^(?P<vol>\d+)?\s*(?:\((?P<issue>[^)]+)\))?\s*(?::\s*(?P<pages>[\d\-–—~]+))?")
@@ -260,7 +260,7 @@ def in_text_style(rules=None):
 
     只消费作者-年份制刊物的声明——citation.in_text.bracket / multiple_separator
     （英文 Harvard 体例声明半角「()」与「; 」，mwm 等声明全角「；」，此前
-    两者都无消费者，英文刊被硬编码成全角中文括号，PB1）。编号制刊物的同名
+    两者都无消费者，英文刊被硬编码成全角中文括号）。编号制刊物的同名
     声明（cjyj 等的 bracket「[]」）描述的是编号标注的写法，作者-年份转换
     用它会产出刊物从未声明过的形态，一律不取。缺省回退全角括号与全角
     分号——中文刊行为与硬编码时期逐字节一致。
@@ -419,13 +419,13 @@ def format_entry_with_spans(entry, rules):
     # fields 的值，模板本身不参与转义。
     marked = dict(fields)
     for name in want:
-        if name in marked and marked[name]:
+        if marked.get(name):
             marked[name] = "\x01" + marked[name] + "\x02"
     try:
         rendered = tpl.format(**marked)
     except KeyError:
         return None, []
-    out, spans, pos, depth = [], [], 0, []
+    out, spans, depth = [], [], []
     for ch in rendered:
         if ch == "\x01":
             depth.append(len(out))
@@ -525,7 +525,7 @@ NUMBERED_PREFIX = re.compile(r"^\s*\[\s*(\d{1,3})\s*\]")
 
 
 def unnumbered_entries(texts):
-    """文献表里「像条目但没有 [n] 编号」的段落原文（F23）。
+    """文献表里「像条目但没有 [n] 编号」的段落原文。
 
     build_index 只收带编号的条目：非编号条目进不了双向校验，条目重排时
     也会被留在原地，与搬移后的条目拼成错序的混合表。返回非空时调用方必须
@@ -536,7 +536,7 @@ def unnumbered_entries(texts):
 
 
 def footnote_citation_hits(texts):
-    """脚注文本里的编号引用（F23），与正文同一套 classify_spans 口径。
+    """脚注文本里的编号引用，与正文同一套 classify_spans 口径。
 
     脚注部件不在正文体检与改写范围内：条目一搬家，脚注里的编号就指向
     错位、已被改写的条目。返回非空时调用方整批放弃并点名脚注。数学语境
@@ -552,8 +552,8 @@ def gb_sort_key(text):
     """中文按 GB2312 序取排序键：一级汉字库本身就是拼音序，用它近似拼音。
 
     不引入第三方拼音依赖——requirements 里没有 pypinyin，靠 import 探测
-    的「真拼音」永远走不到，码位序会冒充拼音序把「周一」排到「张三」前面
-    （F22）。二级汉字在 GB2312 里按部首排，对文献条目的常用字够用；编码
+    的「真拼音」永远走不到，码位序会冒充拼音序把「周一」排到「张三」前面。
+    二级汉字在 GB2312 里按部首排，对文献条目的常用字够用；编码
     取不到的字统一排到最后。调用方的审计 note 必须如实写「GB 序（近似
     拼音）」，不得写成真拼音序。
     """

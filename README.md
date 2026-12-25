@@ -299,7 +299,7 @@ pip install -r requirements-dev.txt
 
 ### 两层测试
 
-**第一层：契约测试**（`tests/test_*.py`，原有 767 条）。守渲染与审计的底层性质：
+**第一层：契约测试**（`tests/test_*.py` 中除验收层外的 1155 条）。守渲染与审计的底层性质：
 
 | 文件 | 守的承诺 |
 |---|---|
@@ -323,7 +323,7 @@ pip install -r requirements-dev.txt
 | 文件 | 覆盖 |
 |---|---|
 | `test_acceptance_main_flow.py` | 首页 → 工作台 → 上传 → 补录 → 出稿 → 四份下载 → 历史 → 删除；换刊、二跑、过期清理、报告失败阻断交付 |
-| `test_acceptance_requirements.py` | 三刊字词零改动、已落地归一按白名单执行、版式值随规则集变、审计字段、驳回单条、三口径字数、上限只报告、跨刊保留已填值、设置页、建库门禁、放弃草稿、输入/安全边界；1 条 strict xfail 记录 DESIGN §10.4 必填项冲突 |
+| `test_acceptance_requirements.py` | 三刊字词零改动、已落地归一按白名单执行、版式值随规则集变、审计字段、驳回单条、三口径字数、上限只报告、跨刊保留已填值、设置页、建库门禁、放弃草稿、输入/安全边界（26 条，全通过） |
 | `test_acceptance_returns.py` | 失败页回工作台、404 回首页、差异页返回结果、草稿/新建页返回规则库、结果页回补录、非法 id 404 |
 | `test_acceptance_empty_volume.py` | 0 字节/空 docx/只有标题/空历史/空期刊库；300+ 段、12 表、60 文献、12 标题、31 条历史、长文件名、超长段落 |
 | `test_acceptance_hygiene.py` | 测试自身：临时目录隔离、AI 配置不碰真实文件、禁网、验收标记 |

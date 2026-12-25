@@ -36,8 +36,9 @@ from docx_meta import sanitize_docx
 # 版式写入原语与缺省值只有一份（tools/docx_fmt.py）。这里 import 后转出同名
 # API：preflight 与既有测试仍从 render_from_ir 取 DEFAULTS/set_run/set_hanging，
 # 换实现不换入口。set_hanging 是 docx_fmt.set_hanging_indent 的别名（旧名）。
-from docx_fmt import (  # noqa: F401  （公开名，供 preflight/测试 import）
-    ALIGN, DEFAULTS, set_chars_indent, set_hanging, set_hanging_indent, set_run,
+from docx_fmt import (  # 公开名，供 preflight/测试 import
+    ALIGN, DEFAULTS, SDT_MAX_DEPTH,
+    sdt_blocks as _sdt_blocks, set_chars_indent, set_hanging, set_hanging_indent, set_run,
 )
 import xmlsafe
 import assume_groups
@@ -49,156 +50,13 @@ ALIGN_DESC = {"center": "居中", "left": "左对齐", "right": "右对齐", "bo
 # 规则集用中文描述题注编号与标题的间隔，这里映射成实际空格
 CAPTION_GAP = {"一字空": "  ", "半字空": " ", "两字空": "    ", "无间隔": ""}
 
-CN_SEQ = "一二三四五六七八九十"
-
-# ---- F13：规则集必填键 ----------------------------------------------------
-# 渲染器会裸下标消费的键全在这里列清单：入口一次报全，缺任何一个都在动稿
-# 之前拦下，而不是渲染中途 KeyError 崩掉（崩溃输出还会被上层一律翻译成
-# 「稿件结构超出识别范围」，把锅甩给稿件——失败且误诊）。
-RULESET_ERR_PREFIX = "[RULESET-INCOMPLETE]"
-
-SECTION_NAMES = {
-    "journal": "期刊", "typography": "版式", "headings": "标题",
-    "blocks": "块声明", "page": "页面", "tables": "表格",
-    "figures": "图", "citation": "引用",
-}
-
-# 字符串项查「键存在」；元组项是深一层断言（F13DEEP）——批五只查键存在性，
-# line_spacing={"mode":"multiple"} 缺 value 子键照样在渲染中途裸 KeyError，
-# note_layers 条目缺 kind 也是 reorder_notes 里的裸下标。断言形态：
-#   "路径"                             键存在即可（不限形态）
-#   (路径, "dict")                     键存在且为 dict（渲染器要下钻消费它）
-#   (路径, "num")                      键存在且为数值（渲染器要做算术与 :g 格式化）
-#   (路径, "str")                      键存在且为字符串
-#   (路径, "list")                     键存在且为 list
-#   (路径, "keys_when", 条件, *子键)    是 dict，且条件全满足时必须含这些子键
-#   (路径, "each_keys", *子键)          是 list，每项都是 dict 且含这些子键；
-#                                      键缺失或不是 list 时按路径本身报缺
-# 形态断言（F13STR）：该是 dict 的键给了字符串（typography.body.line_spacing
-# = "1.5倍"）在「只查存在」的校验下放行，渲染中途才以 AttributeError 崩——
-# 形态不符必须同样在动稿之前拦下，报「字段 X 形态不符：期望 Y」。
-REQUIRED_RULE_KEYS = [
-    ("journal.name_zh", "str"),
-    ("typography.body.font_cn", "str"),
-    ("typography.body.size_pt", "num"),
-    ("typography.body.line_spacing", "dict"),
-    # value 只在倍数行距声明下消费（固定值行距走 value_pt，可落到代码缺省），
-    # 条件断言避免误杀 exact 模式的规则集；value:num 断言其是数值（给了
-    # 字符串，渲染中途 f"{value:g}" 会裸崩）。存在性由 value:num 一并管，
-    # 不再单列 value——两列会把「缺失」报成两条
-    ("typography.body.line_spacing", "keys_when", {"mode": "multiple"}, "value:num"),
-    ("typography.body.first_line_indent_chars", "num"),
-    ("typography.title", "dict"),
-    ("headings.level1", "dict"),
-    # levels 只够「条目里每个编号模板各是字符串」还不够：少于 max_level 时
-    # 高层标题在渲染中途 IndexError（[None]*4 只兜整条缺失）——条目形态由
-    # each_keys 断言（含非 list），条数由 levels_len 断言，都在入口拦下。
-    # max_level 未声明时 levels_len 只要求至少 1 项（level1 分支无守卫下标）
-    ("headings.levels", "each_keys", "str"),
-    ("headings.levels", "levels_len"),
-    ("blocks", "each_keys", "type"),
-    ("page.size", "str"),
-    ("page.size_mm.width", "num"),
-    ("page.size_mm.height", "num"),
-    ("page.margin_mm.top", "num"),
-    ("page.margin_mm.bottom", "num"),
-    ("page.margin_mm.left", "num"),
-    ("page.margin_mm.right", "num"),
-    ("tables.border_pt.top", "num"),
-    ("tables.border_pt.header_bottom", "num"),
-    ("tables.border_pt.bottom", "num"),
-    ("tables.note_layers", "each_keys", "kind"),
-    ("figures.note_layers", "each_keys", "kind"),
-    ("citation", "dict"),
-]
-
-# 形态判定与报错用名。num 排除 bool（True 是 int 的子类，但 size_pt=True
-# 只能是规则集写错了）
-_SHAPE_CHECK = {
-    "dict": lambda v: isinstance(v, dict),
-    "num": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
-    "str": lambda v: isinstance(v, str),
-    "list": lambda v: isinstance(v, list),
-}
-_SHAPE_NAME = {"dict": "dict", "num": "数值", "str": "字符串", "list": "list"}
+# 规则集必填键校验已拆至 tools/ruleset_schema.py；此处保留同名转出以兼容既有 import。
+from ruleset_schema import (  # noqa: E402
+    REQUIRED_RULE_KEYS, RULESET_ERR_PREFIX, SECTION_NAMES, missing_required_keys,
+)
 
 
-def _required_walk(rules, path):
-    """沿点路径取节点；中途断掉或落成显式 null 返回 None。"""
-    node = rules
-    for key in path.split("."):
-        if not isinstance(node, dict) or key not in node:
-            return None
-        node = node[key]
-    return node
-
-
-def missing_required_keys(rules):
-    """返回规则集缺失的必填键（点路径列表），一次报全。
-
-    元组项是深一层断言（形态见 REQUIRED_RULE_KEYS）：缺子键报成
-    「路径.子键」，list 条目缺子键报成「路径[].子键」；子键名带 `:num`
-    后缀时断言该子键是数值（渲染中途会当数字消费），形态不符报成
-    「路径.子键 形态不符：期望 数值」。形态不符（该是 dict/数值/字符串
-    的键给了别的类型，F13STR）报成「路径 形态不符：期望 X」——与存在性
-    缺口在同一份清单里一次报全。
-    """
-    missing = []
-    for item in REQUIRED_RULE_KEYS:
-        if isinstance(item, str):
-            path, kind, args = item, "exists", ()
-        else:
-            path, kind, args = item[0], item[1], item[2:]
-        node = _required_walk(rules, path)
-        if node is None:
-            missing.append(path)
-            continue
-        if kind == "exists":
-            continue
-        if kind == "keys_when":
-            cond, subkeys = args[0], args[1:]
-            if isinstance(node, dict) and all(node.get(k) == v for k, v in cond.items()):
-                for s in subkeys:
-                    if s.endswith(":num"):
-                        key, shape = s[:-4], "num"
-                        if key not in node:
-                            missing.append(f"{path}.{key}")
-                        elif not _SHAPE_CHECK[shape](node[key]):
-                            missing.append(f"{path}.{key} 形态不符：期望 {_SHAPE_NAME[shape]}")
-                    elif s not in node:
-                        missing.append(f"{path}.{s}")
-        elif kind == "each_keys":
-            if not isinstance(node, list):
-                missing.append(f"{path} 形态不符：期望 {_SHAPE_NAME['list']}")
-                continue
-            for e in node:
-                if isinstance(e, dict):
-                    absent = tuple(s for s in args if s not in e)
-                elif "str" in args:
-                    absent = () if isinstance(e, str) else ("str",)
-                else:
-                    absent = args
-                missing.extend(f"{path}[].{s}" for s in absent)
-        elif kind == "levels_len":
-            # levels 条数少于标题层级时高层标题会裸 IndexError（F13 拦渲染
-            # 中途崩）：声明了 max_level 就要求 levels 覆盖到它；未声明时
-            # 只要求至少 1 项（level1 分支同样无守卫地下标 levels[0]）。
-            # 单层编号刊（levels 仅 1 项、未声明 max_level）是合法形态，不误杀。
-            if not isinstance(node, list):
-                continue          # 形态不符已由 "list" 断言报，这里不重复
-            max_level = _required_walk(rules, "headings.max_level")
-            need = max_level if isinstance(max_level, int) and not isinstance(max_level, bool) \
-                else 1
-            if len(node) < need:
-                missing.append(f"headings.levels 条目不足：{len(node)} 项，"
-                               f"需要 {need} 项（headings.max_level "
-                               f"{'=' + str(max_level) if isinstance(max_level, int) and not isinstance(max_level, bool) else '未声明'}）")
-        elif not _SHAPE_CHECK[kind](node):
-            missing.append(f"{path} 形态不符：期望 {_SHAPE_NAME[kind]}")
-    return missing
-
-
-# F30 的缺省值表在 tools/docx_fmt.py：样板与交付稿必须共用同一源，
+# 缺省值表在 tools/docx_fmt.py：样板与交付稿必须共用同一源，
 # 否则同一规则集会渲出两个字号/行距。这里只保留审计用的措辞函数。
 
 
@@ -207,7 +65,7 @@ def _fmt_default(v):
 
 
 def presumed(keys):
-    """缺省值标注：本条审计用到了哪些代码缺省，在 note 里自报家门（F30）。
+    """缺省值标注：本条审计用到了哪些代码缺省，在 note 里自报家门。
 
     措辞是「缺省值」不是「推定值」：推定值专指规则集标了 measured:false 的
     取值（assumed() 负责），代码缺省不冒称推定（test_audit_traceable）。
@@ -218,112 +76,13 @@ def presumed(keys):
     return f"，缺省值（{why}）"
 
 
-def cn_numeral(n):
-    """1→一、10→十、11→十一、21→二十一。
-
-    `CN_SEQ` 只有十位，直接下标会在第 11 个一级标题上 IndexError——
-    把整篇转换崩成"转换失败"。真实稿件十几个小节并不罕见。
-    """
-    if n <= 0:
-        return str(n)
-    d = "零一二三四五六七八九"
-    if n < 10:
-        return d[n]
-    if n < 20:
-        return "十" + (d[n % 10] if n % 10 else "")
-    if n < 100:
-        return d[n // 10] + "十" + (d[n % 10] if n % 10 else "")
-    return str(n)
-
-
-def fill_level_template(tpl, n):
-    """把编号模板里的序号换成第 n 个，中文数字与阿拉伯数字两种写法都认。
-
-    模板是规则集 `headings.levels` 里的一项：「一、」「（一）」「1.」「（1）」。
-    只按一种写法替换，另一种报刊的编号会全部冻结在模板原样——《经济管理》
-    《南开管理评论》二级标题用「1.」，旧代码拿中文数字正则去替换，替不上，
-    结果整篇二级标题都印成「1.」。
-    """
-    if re.search(r"[一二三四五六七八九十]", tpl):
-        return re.sub(r"[一二三四五六七八九十]+", cn_numeral(n), tpl, count=1)
-    return re.sub(r"\d+", str(n), tpl, count=1)
-
-
-def tpl_prefix_rx(tpl):
-    """把目标刊的编号模板变成「剥除已有前缀」的正则。
-
-    `1.` → `^\\d{1,3}\\.(?!\\d)`；`（1）` → `^[（(]\\d{1,3}[）)](?!\\d)`；
-    `一、` → `^[一二三四五六七八九十]{1,3}、`。
-
-    为什么需要这条：NUM_PREFIX / NUM_PREFIX_NUM 覆盖的是「稿件原本可能是什么
-    编号」，不含目标刊自己的写法。于是同一份成品重跑时——比如《经济管理》
-    二级标题已经是「1.标题」——通用正则只认「1.1」不认「1.」，剥不掉，
-    新编号叠加上去就成了「1.1.标题」。一次重跑叠一层，成品被彻底毁掉。
-    渲染器写出的形式必须能被自己读回来，这是幂等的前提。
-    """
-    if not tpl:
-        return None
-    # 先把「数字」「中文数字」两类占位符抽出来，其余字符一律转义，
-    # 免得模板里的括号、顿号被当成正则元字符
-    marks = re.sub(r"[一二三四五六七八九十]+", "\x01", re.sub(r"\d+", "\x00", tpl))
-    pat = re.escape(marks)
-    pat = pat.replace(re.escape("\x00"), r"\d{1,3}")
-    pat = pat.replace(re.escape("\x01"), r"[一二三四五六七八九十]{1,3}")
-    # 中文刊里全角/半角括号混用很常见，模板写全角时也要认半角
-    pat = pat.replace("（", "[（(]").replace("）", "[）)]")
-    # (?!\d) 防「1.5亿元」这类数字开头的正文被剥成「5亿元」
-    return re.compile("^" + pat + r"\s*(?!\d)")
-
-
-def strip_number_prefix(core, level, hd):
-    """剥掉标题里已有的编号前缀，返回（正文, 是否剥掉了）。
-
-    候选顺序：通用中文编号 → 通用数字编号 → 目标刊自己的模板形状。
-    前两条处理「稿件原本的体系」，第三条处理「本工具自己上一轮的输出」。
-    """
-    for rx in (NUM_PREFIX.get(level), NUM_PREFIX_NUM.get(level),
-               tpl_prefix_rx((hd.get("levels") or [None] * 4)[level - 1])):
-        if rx is None:
-            continue
-        stripped = rx.sub("", core).strip()
-        if stripped != core:
-            return stripped, True
-    return core, False
-
-
-NUM_PREFIX = {
-    1: re.compile(r"^[一二三四五六七八九十]{1,3}、\s*"),
-    2: re.compile(r"^[（(][一二三四五六七八九十]{1,3}[）)]\s*"),
-    # 三级的单段编号（「1.」）后不得再跟数字（(?!\d)）：三级标题写成「2.1.1 标题」
-    # 时，裸的「N.」只会吃掉第一段编号、把「1.1 」残留在正文里，重编号后
-    # 变成「2.1.1 1.1 标题」越跑越长（IDMPOT 双渲染实测）。链式形态由
-    # NUM_PREFIX_NUM[3] 整段剥掉
-    3: re.compile(r"^\d{1,2}\s*[.．]\s*(?!\d)"),
-    4: re.compile(r"^[（(]\d{1,2}[）)]\s*"),
-}
-# 数字编号体系（1 / 1.1 / 1.1.1）的前缀，用于剥掉稿件原有的编号。
-# 一级要同时认「1. 引言」和「1 引言」两种写法——后者是 Word 多级列表的
-# 常见输出，漏了就会套成「一、1 引言」这种双编号。结尾的 (?!\d) 防止
-# 「2.1」被一级规则吃掉前半个编号。
-NUM_PREFIX_NUM = {
-    1: re.compile(r"^\d{1,2}(?:\s*[.．]\s*|\s+)(?!\d)"),
-    2: re.compile(r"^\d{1,2}\.\d{1,2}\s*"),
-    3: re.compile(r"^\d{1,2}\.\d{1,2}\.\d{1,2}\s*"),
-    4: re.compile(r"^\d{1,2}\.\d{1,2}\.\d{1,2}\.\d{1,2}\s*"),
-}
-
-
-# 用户补录后注入的语义块 → (规则集 typography 键, 对齐, 加粗)
-# 只做"类型到语义"的映射，不含任何期刊判断；字号字体一律查规则集
-SEMANTIC = {
-    "affiliations": ("authors", "center", False),
-    "english_authors": ("authors", "center", False),
-    "english_affiliations": ("abstract", "center", False),
-    "classification": ("abstract", "left", False),
-    "english_title": ("title", "center", False),
-    "english_abstract": ("abstract", "both", False),
-    "english_keywords": ("abstract", "both", False),
-}
+# 标题编号原语已拆至 tools/numbering.py，语义块映射统一归口 tools/fields_registry.py；
+# 此处保留同名转出以兼容 preflight 与既有测试。
+from fields_registry import SEMANTIC  # noqa: E402
+from numbering import (  # noqa: E402
+    NUM_PREFIX, NUM_PREFIX_NUM, REF_NUM, cn_numeral, fill_level_template,
+    format_ref_number, ref_number_prefix, strip_number_prefix, tpl_prefix_rx,
+)
 
 
 def reject_sig(text):
@@ -385,7 +144,7 @@ def fmt_snapshot(p):
 
     restyle 会动的每一项都要在快照里（字号、中西字体、加粗、字间距、行距值
     与规则、对齐、缩进、段前后距），否则「仅对齐变了」「仅缩进变了」的段落
-    会被误判成没变化，审计漏记（F25；字间距同病，PB2）。
+    会被误判成没变化，审计漏记。
     run 范围与 restyle 同口径（段落自身的全部 run）：只看 p.runs 时，
     超链接里的 run 改了字号快照却看不见，审计会漏记这笔版式改动。
     hAnsi 也要进快照：set_run 写 ascii 时一并重写 hAnsi，不看它的话
@@ -404,16 +163,16 @@ def fmt_snapshot(p):
         hansi_f = run_hansi(r)
         if hansi_f:
             hansis.add(hansi_f)
-        rpr = r.find(qn("w:rPr"))
-        sp = rpr.find(qn("w:spacing")) if rpr is not None else None
+        rpr = r.find(_W_RPR)
+        sp = rpr.find(_W_SPACING) if rpr is not None else None
         if sp is not None:
             # 原样存 twips 字符串（set_run 写的就是这个刻度），往返零误差
-            spacings.add(sp.get(qn("w:val")))
+            spacings.add(sp.get(_W_VAL))
     pf = p.paragraph_format
     ls = pf.line_spacing
     line = round(ls.pt, 2) if hasattr(ls, "pt") else (ls if isinstance(ls, (int, float)) else None)
     ppr = p._p.pPr
-    ind_el = ppr.find(qn("w:ind")) if ppr is not None else None
+    ind_el = ppr.find(_W_IND) if ppr is not None else None
     ind = tuple(sorted(ind_el.attrib.items())) if ind_el is not None else None
     sb, sa = pf.space_before, pf.space_after
     return {"sizes": sizes, "cn": cns, "latin": latins, "bold": bolds, "hansi": hansis,
@@ -535,13 +294,57 @@ XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 # 段落自身的全部后代 run（不下钻文本框与已删除内容）拆成物理单元，
 # 供体检、改写与审计共用同一份文本。
 
+_W_R = qn("w:r")
+_W_RPR = qn("w:rPr")
+_W_RFONTS = qn("w:rFonts")
+_W_SZ = qn("w:sz")
+_W_B = qn("w:b")
+_W_VAL = qn("w:val")
+_W_EASTASIA = qn("w:eastAsia")
+_W_ASCII = qn("w:ascii")
+_W_HANSI = qn("w:hAnsi")
+_W_SPACING = qn("w:spacing")
+_W_IND = qn("w:ind")
+_W_T = qn("w:t")
+_W_TAB = qn("w:tab")
+_W_PTAB = qn("w:ptab")
+_W_CR = qn("w:cr")
+_W_BR = qn("w:br")
+_W_TYPE = qn("w:type")
+_W_TR = qn("w:tr")
+_W_TC = qn("w:tc")
+_W_TCPR = qn("w:tcPr")
+_W_GRIDSPAN = qn("w:gridSpan")
+_W_VMERGE = qn("w:vMerge")
+_W_TBLBORDERS = qn("w:tblBorders")
+_W_TCBORDERS = qn("w:tcBorders")
+_W_P = qn("w:p")
+_W_SPACE = qn("w:space")
+_W_COLOR = qn("w:color")
+_SKIP_RUN_CONTAINERS = frozenset((
+    qn("w:drawing"), qn("w:pict"), qn("w:object"), qn("w:del"),
+))
 _SHAPE_GUARD = ("not(ancestor::w:drawing) and not(ancestor::w:pict)"
                 " and not(ancestor::w:object) and not(ancestor::w:del)")
 
 
 def para_runs(p):
     """段落自身的全部 w:r：含超链接、域结果、修订插入里的 run。"""
-    return p._p.xpath(f".//w:r[{_SHAPE_GUARD}]")
+    root = p._p
+    if not len(root):
+        return []
+    out = []
+    stack = list(reversed(root))
+    while stack:
+        el = stack.pop()
+        tag = el.tag
+        if tag in _SKIP_RUN_CONTAINERS:
+            continue
+        if tag == _W_R:
+            out.append(el)
+        if len(el):
+            stack.extend(reversed(el))
+    return out
 
 
 def text_units(p):
@@ -555,14 +358,14 @@ def text_units(p):
     for r in para_runs(p):
         for child in r:
             tag = child.tag
-            if tag == qn("w:t"):
+            if tag == _W_T:
                 units.append((child, child.text or ""))
-            elif tag in (qn("w:tab"), qn("w:ptab")):
+            elif tag == _W_TAB or tag == _W_PTAB:
                 units.append((child, "\t"))
-            elif tag == qn("w:cr"):
+            elif tag == _W_CR:
                 units.append((child, "\n"))
-            elif tag == qn("w:br"):
-                kind = child.get(qn("w:type")) or "textWrapping"
+            elif tag == _W_BR:
+                kind = child.get(_W_TYPE) or "textWrapping"
                 units.append((child, "\n" if kind == "textWrapping" else ""))
     return units
 
@@ -738,36 +541,37 @@ def set_run_xml(r, cn=None, latin=None, size=None):
             if el is None:
                 el = OxmlElement(tag)
                 rpr.append(el)
-            el.set(qn("w:val"), str(int(round(size * 2))))
+            el.set(qn("w:val"), str(round(size * 2)))
 
 
 def run_style(r):
     """读一个 w:r 当前的中文/西文字体、字号（半磅）与加粗，用于判断是否真的需要改。"""
-    rpr = r.find(qn("w:rPr"))
+    rpr = r.find(_W_RPR)
     if rpr is None:
         return (None, None, None, None)
-    rf = rpr.find(qn("w:rFonts"))
-    sz = rpr.find(qn("w:sz"))
-    b = rpr.find(qn("w:b"))
+    rf = rpr.find(_W_RFONTS)
+    sz = rpr.find(_W_SZ)
+    b = rpr.find(_W_B)
     if b is None:
         bold = None
     else:
-        val = b.get(qn("w:val"))
-        bold = False if val in ("0", "false") else True
-    return (rf.get(qn("w:eastAsia")) if rf is not None else None,
-            rf.get(qn("w:ascii")) if rf is not None else None,
-            int(sz.get(qn("w:val"))) if sz is not None and sz.get(qn("w:val")) else None,
+        val = b.get(_W_VAL)
+        bold = val not in ("0", "false")
+    sz_val = sz.get(_W_VAL) if sz is not None else None
+    return (rf.get(_W_EASTASIA) if rf is not None else None,
+            rf.get(_W_ASCII) if rf is not None else None,
+            int(sz_val) if sz_val else None,
             bold)
 
 
 def run_hansi(r):
     """读一个 w:r 的 hAnsi 字体。set_run 写 ascii 时会一并重写 w:hAnsi，
     快照不看它的话，「仅 hAnsi 不同」的真改动就成了静默改动。"""
-    rpr = r.find(qn("w:rPr"))
+    rpr = r.find(_W_RPR)
     if rpr is None:
         return None
-    rf = rpr.find(qn("w:rFonts"))
-    return rf.get(qn("w:hAnsi")) if rf is not None else None
+    rf = rpr.find(_W_RFONTS)
+    return rf.get(_W_HANSI) if rf is not None else None
 
 
 def style_footnotes(doc, rules):
@@ -1268,59 +1072,19 @@ def split_keywords(text, sep):
     return [x for x in re.split(pattern, text or "") if x]
 
 
-REF_NUM = re.compile(
-    r"^(?P<open>[\[［〔【(（])?\s*(?P<num>\d{1,3})\s*(?P<close>[\]］〕】)）])?(?P<tail>[.．、]?)")
-
-def ref_number_prefix(text):
-    """识别参考文献条目开头的编号前缀，返回 (原文前缀, 序号) 或 (None, None)。
-
-    只认真正像编号的开头：带括号，或数字后跟句点/顿号/空白。否则
-    「2016 年……」这种以年份开头的条目会被当成 201 号文献。
-    """
-    m = REF_NUM.match(text)
-    if not m or not m.group("num"):
-        return None, None
-    bracketed = bool(m.group("open") and m.group("close"))
-    tail = m.group("tail")
-    # 看数字紧后面那个字符：空白说明它是「123 张三」这种编号，
-    # 而「2020：」的 202 后面是数字 0，不该被当成编号
-    after = text[m.end("num"):m.end("num") + 1]
-    if not (bracketed or tail or after.isspace()):
-        return None, None
-    # 编号与其后正文之间的空白也算前缀区：目标刊的 space_after 会重新给出
-    # 这段空白。不计入的话，`replace_prefix` 只删掉 `[1]` 三个字符再写回
-    # `[1] `，而原文本里那个空格还在——每重跑一次多叠一个空格，条目越跑
-    # 越松。这是幂等的前提，不是格式洁癖。
-    trailing = re.match(r"\s*", text[m.end():]).group(0)
-    return m.group(0) + trailing, int(m.group("num"))
-
-
-def format_ref_number(fmt, num, space_after=None):
-    """按模板把序号渲染成目标刊的编号写法，如 [1] / 〔1〕 / 1．"""
-    if not fmt:
-        return None
-    open_ = close = tail = ""
-    m = re.search(r"([\[［〔【(（])\s*1\s*([\]］〕】)）])", fmt)
-    if m:
-        open_, close = m.group(1), m.group(2)
-    elif fmt.strip() in ("1．", "1.", "1、"):
-        tail = fmt.strip()[1:]
-    out = f"{open_}{num}{close}{tail}"
-    if space_after:
-        out += " "
-    return out
+# REF_NUM / ref_number_prefix / format_ref_number 已拆至 tools/numbering.py（顶部转出）。
 
 
 def _grid_span(tc):
     """横向合并占几列（w:gridSpan 缺省为 1）。"""
-    tcPr = tc.find(qn("w:tcPr"))
+    tcPr = tc.find(_W_TCPR)
     if tcPr is None:
         return 1
-    el = tcPr.find(qn("w:gridSpan"))
+    el = tcPr.find(_W_GRIDSPAN)
     if el is None:
         return 1
     try:
-        return max(1, int(el.get(qn("w:val"))))
+        return max(1, int(el.get(_W_VAL)))
     except (TypeError, ValueError):
         return 1
 
@@ -1331,13 +1095,13 @@ def _vmerge_state(tc):
     `w:vMerge` 没有 val 时按 OOXML 规范就是 continue——直接写 `<w:vMerge/>`
     的稿子很常见，漏了这条会把续行当成一个独立单元格。
     """
-    tcPr = tc.find(qn("w:tcPr"))
+    tcPr = tc.find(_W_TCPR)
     if tcPr is None:
         return None
-    el = tcPr.find(qn("w:vMerge"))
+    el = tcPr.find(_W_VMERGE)
     if el is None:
         return None
-    return "restart" if (el.get(qn("w:val")) or "").lower() == "restart" else "continue"
+    return "restart" if (el.get(_W_VAL) or "").lower() == "restart" else "continue"
 
 
 def _table_grid(tbl):
@@ -1349,9 +1113,9 @@ def _table_grid(tbl):
     于是同一张表里一部分列的线画在第 0 行下、一部分画在合并区底部，线是断开的。
     """
     grid, starts = [], {}
-    for r, tr in enumerate(tbl.findall(qn("w:tr"))):
+    for r, tr in enumerate(tbl.findall(_W_TR)):
         row, col = [], 0
-        for tc in tr.findall(qn("w:tc")):
+        for tc in tr.findall(_W_TC):
             span = _grid_span(tc)
             if _vmerge_state(tc) == "continue":
                 # 回溯上一行同列的起始 tc；拿不到就用自己的（异常稿兜底）
@@ -1449,19 +1213,23 @@ def table_snapshot(table):
     （set_run 写 ascii 时一并重写）——少看任何一样，「形状合规但颜色
     不同」这类真改动前后快照相同，成了静默改动，审计漏记。
     快照口径齐全后，本来就完全合规的三线表前后快照相同，不会在重跑时
-    再报一次「表格重设为三线表」（F28）。
+    再报一次「表格重设为三线表」。
     """
     borders = {}
-    el = table._tbl.tblPr.find(qn("w:tblBorders"))
+    el = table._tbl.tblPr.find(_W_TBLBORDERS)
     if el is not None:
         for child in el:
-            borders[etree.QName(child).localname] = (child.get(qn("w:val")),
-                                                     child.get(qn("w:sz")),
-                                                     child.get(qn("w:space")),
-                                                     child.get(qn("w:color")))
+            ctag = child.tag
+            local = ctag.rsplit("}", 1)[-1] if isinstance(ctag, str) and "}" in ctag else (
+                ctag if isinstance(ctag, str) else etree.QName(child).localname
+            )
+            borders[local] = (child.get(_W_VAL),
+                              child.get(_W_SZ),
+                              child.get(_W_SPACE),
+                              child.get(_W_COLOR))
     # 与 apply_table 同一套 grid 口径：合并单元格只按起始 tc 记一次。
     # 两边口径不一致的话，快照会记到 apply_table 根本没碰的续行空壳上，
-    # 「已完全合规」的表格每次重跑都被判成改动（F28 的老毛病换了个位置复发）。
+    # 「已完全合规」的表格每次重跑都被判成改动。
     grid = _table_grid(table._tbl)
     cells, seen = [], set()
     for row in grid:
@@ -1469,63 +1237,28 @@ def table_snapshot(table):
             if tc in seen:
                 continue
             seen.add(tc)
-            tcpr = tc.find(qn("w:tcPr"))
-            tcb = tcpr.find(qn("w:tcBorders")) if tcpr is not None else None
-            cb = tuple(sorted((etree.QName(c).localname, c.get(qn("w:val")), c.get(qn("w:sz")),
-                               c.get(qn("w:space")), c.get(qn("w:color")))
-                              for c in tcb)) if tcb is not None else ()
+            tcpr = tc.find(_W_TCPR)
+            tcb = tcpr.find(_W_TCBORDERS) if tcpr is not None else None
+            cb = tuple(sorted(
+                (
+                    (c.tag.rsplit("}", 1)[-1] if isinstance(c.tag, str) and "}" in c.tag
+                     else (c.tag if isinstance(c.tag, str) else etree.QName(c).localname)),
+                    c.get(_W_VAL), c.get(_W_SZ), c.get(_W_SPACE), c.get(_W_COLOR),
+                )
+                for c in tcb
+            )) if tcb is not None else ()
             fonts = tuple((run_style(r), run_hansi(r))
-                          for p_el in tc.findall(qn("w:p"))
+                          for p_el in tc.findall(_W_P)
                           for r in para_runs(Paragraph(p_el, table)))
             cells.append((cb, fonts))
     return {"borders": borders, "cells": tuple(cells)}
-
-
-# sdt 嵌套下钻的深度上限（SDTCAP）：与 parse_docx.SDT_MAX_DEPTH 同一口径，
-# 两边必须一致——解析端到顶不下钻的部分计进 unsupported_content_blocks，
-# 渲染端若继续下钻，sdt_pos 就会与 IR 错位、套版错段
-SDT_MAX_DEPTH = 8
-
-
-def _sdt_blocks(content, depth=1):
-    """sdtContent 递归下钻：返回（可处理块元素列表, 未识别叶节点数）。
-
-    depth 是当前内容控件的嵌套层数（顶层 sdt 为 1，SDTCAP）：超过
-    SDT_MAX_DEPTH 的更深 w:sdt 不再下钻，整体计 1 个未识别结构。
-
-    w:p / w:tbl 直接收进块列表；内嵌 w:sdt 继续下钻，其块按文档序并入同一
-    列表（SDTNEST：批五只下钻一层，外层有直接段落时内嵌 sdt 的段落既不进
-    IR 也不计数，无声丢失）；其余子节点是不认识的叶节点，逐个计数。一个块
-    都没取到、也没有未识别节点（空内容控件）时计 1——整块没有可处理段落/
-    表格的对象要报出来（F24 口径，内容原样保留）。
-
-    渲染端必须与 parse_docx._sdt_blocks 保持同一展开顺序与同一深度上限：
-    IR 的 sdt_pos 是槽位内序，两边顺序不一致就套错段。
-    """
-    blocks, unknown = [], 0
-    for e in (list(content) if content is not None else []):
-        if e.tag in (qn("w:p"), qn("w:tbl")):
-            blocks.append(e)
-        elif e.tag == qn("w:sdt"):
-            if depth >= SDT_MAX_DEPTH:
-                unknown += 1
-                continue
-            sub_blocks, sub_unknown = _sdt_blocks(e.find(qn("w:sdtContent")),
-                                                  depth + 1)
-            blocks.extend(sub_blocks)
-            unknown += sub_unknown
-        else:
-            unknown += 1
-    if not blocks and not unknown:
-        unknown = 1
-    return blocks, unknown
 
 
 def elem_of(blk, elems):
     """块 → 文档元素。
 
     sdt 内容控件里的块（parse_docx 下钻产出，带 sdt_pos）落在同槽位的元素
-    列表里，按 sdt_pos 取（F24）。槽位编号仍与 body 子元素位置同源，消费端
+    列表里，按 sdt_pos 取。槽位编号仍与 body 子元素位置同源，消费端
     按 idx 定位的契约不破。列表里取不到（IR 与文档不配套）就返回 None，
     不猜位置——猜错就是套版错段。
     """
@@ -1537,7 +1270,7 @@ def elem_of(blk, elems):
 
 
 def footnote_texts(doc):
-    """脚注部件里的正文文本（F23）：脚注不在 body，正文体检看不见它。
+    """脚注部件里的正文文本：脚注不在 body，正文体检看不见它。
 
     解析姿势与 style_footnotes 同一套（拒 DOCTYPE/ENTITY、不解析外部实体）。
     分隔符/续行符没有正文，跳过。
@@ -1628,7 +1361,7 @@ def reorder_notes(elems, ir, rules, audit):
             el.getparent().remove(el)
         cur = anchor
         for n in ordered:
-            el = elem_of(n, elems)._p      # sdt 内的注也要能搬回（F24，同上）
+            el = elem_of(n, elems)._p      # sdt 内的注也要能搬回（同上）
             cur.addnext(el)
             cur = el
         audit.add(b["idx"], b["type"], "表注／图注层序调整",
@@ -1638,15 +1371,15 @@ def reorder_notes(elems, ir, rules, audit):
                   sig=reject_sig(" / ".join(kind_of(n["text"]) for n in notes)))
 
 
-# 文献表排序体例（F21）：行为完全由规则集 citation.reference_list.sort 声明
+# 文献表排序体例：行为完全由规则集 citation.reference_list.sort 声明
 # 决定。渲染器只实现 SORT_NOTE 里列出的声明；appearance 类保持条目原序不排；
 # 声明不认识（或没声明）就宁可不排，note 如实说明——不再内置「中文在前、
 # 英文在后」却冒用 citation.reference_list.sort 之名出审计。
 APPEARANCE_SCHEMES = ("by_appearance_order", "by-appearance")
 # 两种「中文优先」声明的中文键统一用 GB 序（一级字库即拼音序）实现：声明里的
 # 「拼音序/字母序」对中文的可行实现就是它——码位序会把「周一」排到「张三」
-# 前面，与声明的字面意思相反（JRYJNOTE：note 描述的排序必须真的发生，F21/F22
-# 措辞与实现一致的原则不变，这里改的是实现而不是措辞迁就实现）
+# 前面，与声明的字面意思相反（note 描述的排序必须真的发生；措辞与实现
+# 一致的原则不变，这里改的是实现而不是措辞迁就实现）
 SORT_NOTE = {
     "cn-first-by-pinyin-then-en-by-alphabet":
         "中文按 GB 序（近似拼音）在前、英文按字母序在后",
@@ -1657,7 +1390,7 @@ SORT_NOTE = {
 
 
 def sort_key(entry, scheme):
-    """按目标刊声明的排序体例给条目一个比较键（F21/F22/JRYJNOTE）。
+    """按目标刊声明的排序体例给条目一个比较键。
 
     排序键完全由 scheme 决定，这里不内置「中文在前」的默认。中文键统一用
     GB2312 序近似（citation_ref.gb_sort_key）——环境里没有拼音库，码位序
@@ -1802,7 +1535,7 @@ def apply_citation(doc, elems, ir, rules, audit):
     # 条目重排后残留编号指向错位的文献，审计里还没有漏改记录
     cited, problems = cr.check([block_text(p) for _, _, p in body_paras], index, rules)
 
-    # F23 fail-closed 两道补充闸。这三类位置两头（体检、改写）都够不着，
+    # fail-closed 的两道补充闸。这三类位置两头（体检、改写）都够不着，
     # 转换后必然出现指向错位/已改写条目的残留——整批不转，点名让人看得见。
     strays = cr.unnumbered_entries([block_text(p) for _, p in refs])
     if strays:
@@ -1868,7 +1601,7 @@ def apply_citation(doc, elems, ir, rules, audit):
                   else "citation.reference_list.templates")
 
     if rewritten:
-        # 排序体例只由规则集声明决定（F21）：声明了渲染器实现的 scheme 才排；
+        # 排序体例只由规则集声明决定：声明了渲染器实现的 scheme 才排；
         # appearance 类保持条目原序不排；声明不认识（或没声明）就宁可不排、
         # note 如实说明，绝不内置「中文在前、英文在后」冒充已排序。
         scheme = (((rules or {}).get("citation") or {}).get("reference_list")
@@ -1926,6 +1659,814 @@ def apply_citation(doc, elems, ir, rules, audit):
                       note=sort_note, rule=sort_rule, changed=changed)
 
 
+class _RenderCtx:
+    """单次渲染的共享上下文：集中存放从规则集解析出的正文基线参数与遍历状态。"""
+
+    def __init__(self, doc, ir, rules, audit):
+        self.doc = doc
+        self.ir = ir
+        self.rules = rules
+        self.audit = audit
+
+        body = rules["typography"]["body"]
+        self.cn = body["font_cn"]
+        self.latin = body.get("font_latin", "Times New Roman")
+        self.size = body["size_pt"]
+
+        ls = body["line_spacing"]
+        self.line_mult = ls["value"] if ls.get("mode") == "multiple" else None
+        self.line_pt = None if self.line_mult else (
+            ls.get("value_pt") or ls.get("equivalent_exact_pt")
+            or DEFAULTS["body_line_pt"][0]
+        )
+        self.line_rule = "at_least" if ls.get("mode") == "at_least" else "exact"
+        self.line_def = (
+            [] if (self.line_mult or ls.get("value_pt") or ls.get("equivalent_exact_pt"))
+            else ["body_line_pt"]
+        )
+        self.line_desc = (
+            f"{self.line_mult:g} 倍行距" if self.line_mult
+            else f"行距 {self.line_pt:g}pt" + presumed(self.line_def)
+        )
+        self.indent = body["first_line_indent_chars"]
+        self.hd = rules["headings"]
+        self.lv1 = self.hd["level1"]
+
+        # 一级标题起始号：introduction 编 1（多数刊）或 0（管理科学学报）
+        self.sec_no = {1: self.hd.get("intro_number", 1) - 1, 2: 0, 3: 0, 4: 0}
+        self.fm_index = 0
+
+
+def _validate_ruleset_or_exit(rules, ruleset_path):
+    """入口一次报全规则集必填键缺失或形态不符，避免渲染中途裸崩。"""
+    missing = missing_required_keys(rules)
+    if not missing:
+        return
+    rid = (rules.get("journal") or {}).get("id") or Path(ruleset_path).stem
+    for ref in missing:
+        path, sep, expect = ref.partition(" 形态不符：期望 ")
+        sec = SECTION_NAMES.get(path.split(".")[0], path.split(".")[0])
+        if sep:
+            print(f"{RULESET_ERR_PREFIX} 规则集 {rid} 字段 {path} "
+                  f"形态不符：期望 {expect}（章节 {sec}）", file=sys.stderr)
+        else:
+            print(f"{RULESET_ERR_PREFIX} 规则集 {rid} 缺少字段 {ref}"
+                  f"（章节 {sec}）", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def _apply_page_setup(doc, rules, audit):
+    """遍历全部节统一纸张与页边距（容差 0.05mm，合规不重复出审计条目）。"""
+    secs = list(doc.sections)
+
+    def _off(cur, want):
+        return cur is None or abs(cur.mm - want) > 0.05
+
+    has_diff = any(
+        _off(s.page_width, rules["page"]["size_mm"]["width"])
+        or _off(s.page_height, rules["page"]["size_mm"]["height"])
+        for s in secs
+    ) or any(
+        _off(getattr(s, f"{side}_margin"), rules["page"]["margin_mm"][side])
+        for side in ("top", "bottom", "left", "right")
+        for s in secs
+    )
+    if not has_diff:
+        return
+
+    for sec in secs:
+        sec.page_width = Mm(rules["page"]["size_mm"]["width"])
+        sec.page_height = Mm(rules["page"]["size_mm"]["height"])
+        for side in ("top", "bottom", "left", "right"):
+            setattr(sec, f"{side}_margin", Mm(rules["page"]["margin_mm"][side]))
+    mg = rules["page"]["margin_mm"]
+    mg_txt = "，".join(
+        f"{cn_side}{mg[side]:g}"
+        for side, cn_side in (("top", "上"), ("bottom", "下"), ("left", "左"), ("right", "右"))
+    )
+    audit.add(-1, "page", "页面设置",
+              note=f"纸张 {rules['page']['size']}，页边距 {mg_txt} mm"
+                   f"（应用于全部 {len(secs)} 节）",
+              rule="page.margin_mm")
+
+
+def _index_body_elements(doc):
+    """建立 IR 槽位 idx → Paragraph / Table / sdt 展开列表映射。"""
+    elems = {}
+    for i, child in enumerate(doc.element.body):
+        if child.tag == qn("w:p"):
+            elems[i] = Paragraph(child, doc)
+        elif child.tag == qn("w:tbl"):
+            elems[i] = Table(child, doc)
+        elif child.tag == qn("w:sdt"):
+            sdt_els, _unknown = _sdt_blocks(child.find(qn("w:sdtContent")))
+            inner = [Paragraph(e, doc) if e.tag == qn("w:p") else Table(e, doc)
+                     for e in sdt_els]
+            if inner:
+                elems[i] = inner
+    return elems
+
+
+def _render_front_matter(ctx, audit, blk, p):
+    """前置区（文章标题、副标题、作者署名）套版。"""
+    ctx.fm_index += 1
+    t = blk["type"]
+    txt = p.text.strip()
+    title_tp = ctx.rules["typography"]["title"]
+    sub_tp = ctx.rules["typography"].get("subtitle")
+    s_def = []
+    if sub_tp is None:
+        sub_tp = {"font_cn": DEFAULTS["subtitle_font_cn"][0],
+                  "size_pt": DEFAULTS["subtitle_size_pt"][0]}
+        s_def = ["subtitle_font_cn", "subtitle_size_pt"]
+    s_def.append("subtitle_line_mult")
+
+    if ctx.fm_index == 1:
+        t_def = [k for k, f in (("title_size_pt", "size_pt"),
+                                ("title_font_cn", "font_cn")) if f not in title_tp]
+        t_def.append("title_line_mult")
+        sz = title_tp.get("size_pt", DEFAULTS["title_size_pt"][0])
+        restyle_audited(
+            p, audit, blk["idx"], t, "文章标题套版",
+            f"{sz:g}pt，行距 {round(sz * DEFAULTS['title_line_mult'][0])}pt" + presumed(t_def),
+            "typography.title" + ("~" if t_def else ""), tp=title_tp,
+            cn=title_tp.get("font_cn", DEFAULTS["title_font_cn"][0]),
+            latin=ctx.latin, size=sz,
+            align="center", line_pt=round(sz * DEFAULTS["title_line_mult"][0]),
+            bold=False,
+            before_pt=round(sz * 0.2), after_pt=round(sz * 0.25),
+            letter_spacing=title_tp.get("letter_spacing_pt"),
+        )
+    elif ctx.fm_index == 2 and txt.startswith(("——", "—", "-")):
+        sz = sub_tp.get("size_pt", DEFAULTS["subtitle_size_pt"][0])
+        restyle_audited(
+            p, audit, blk["idx"], t, "副标题套版",
+            f"{sz:g}pt" + presumed(s_def),
+            "typography.subtitle~", tp=sub_tp,
+            cn=sub_tp.get("font_cn", DEFAULTS["subtitle_font_cn"][0]),
+            latin=ctx.latin, size=sz,
+            align="center", line_pt=round(sz * DEFAULTS["subtitle_line_mult"][0]),
+            bold=False, after_pt=round(sz * 0.2),
+        )
+    else:
+        au = ctx.rules["typography"].get("authors") or {}
+        asz = au.get("size_pt", ctx.size)
+        al = au.get("align", "center")
+        restyle_audited(
+            p, audit, blk["idx"], t, "作者署名套版",
+            f"{au.get('font_cn', ctx.cn)} {asz:g}pt {ALIGN_DESC[al]}"
+            + presumed(["authors_line_mult"]),
+            "typography.authors" if au else "typography.body~", tp=au,
+            cn=au.get("font_cn", ctx.cn), latin=ctx.latin, size=asz,
+            align=al,
+            line_pt=max(ctx.line_pt or 0, round(asz * DEFAULTS["authors_line_mult"][0])),
+            bold=False,
+            before_pt=round(asz * 0.15), after_pt=round(asz * 0.9),
+        )
+
+
+def _render_table(ctx, audit, blk, p):
+    """表格重设为三线表并记录边框与字号/西文字体差异。"""
+    t = blk["type"]
+    bp = ctx.rules["tables"]["border_pt"]
+    tbl_def = "font_size_pt" not in ctx.rules["tables"]
+    tbl_size = ctx.rules["tables"].get("font_size_pt", DEFAULTS["table_font_size_pt"][0])
+    before_tbl = table_snapshot(p)
+    apply_table(p, bp, tbl_size, ctx.cn, ctx.latin)
+    after_tbl = table_snapshot(p)
+    if before_tbl == after_tbl:
+        return
+
+    def b_shape(tb):
+        return {k: v[:2] for k, v in tb["borders"].items()}
+
+    def cb_shape(tb):
+        return [tuple(c[:3] for c in cell[0]) for cell in tb["cells"]]
+
+    def fonts_of(tb, part):
+        return [[f[part] for f in cell[1]] for cell in tb["cells"]]
+
+    bits = []
+    if (b_shape(before_tbl) != b_shape(after_tbl)
+            or cb_shape(before_tbl) != cb_shape(after_tbl)):
+        n_old = sum(1 for cb, _f in before_tbl["cells"] if cb)
+        bits.append(f"边框重设为三线表：顶/底 {bp['top']:g}/{bp['bottom']:g} 磅、"
+                    f"栏目线 {bp['header_bottom']:g} 磅"
+                    + (f"，清除原有 {n_old} 处单元格级边框" if n_old else ""))
+    elif (before_tbl["borders"] != after_tbl["borders"]
+          or [cell[0] for cell in before_tbl["cells"]]
+          != [cell[0] for cell in after_tbl["cells"]]):
+        bits.append("边框按三线表规范重写：颜色统一为黑色、间距归 0")
+    border_bits = bool(bits)
+    if fonts_of(before_tbl, 0) != fonts_of(after_tbl, 0):
+        bits.append(f"表内文字改为 {tbl_size:g}pt"
+                    + presumed(["table_font_size_pt"] if tbl_def else []))
+    elif fonts_of(before_tbl, 1) != fonts_of(after_tbl, 1):
+        bits.append(f"表内西文字体（hAnsi）统一为 {ctx.latin}")
+    rule = ("tables.border_pt" if border_bits else
+            "tables.font_size_pt" + ("~" if tbl_def else ""))
+    audit.add(blk["idx"], t, "表格重设为三线表", note="；".join(bits), rule=rule)
+
+
+def _render_figure(ctx, audit, blk, p):
+    """图片段解除固定行距并居中。"""
+    t = blk["type"]
+    before_fmt = fmt_snapshot(p)
+    clear_para_formatting(p)
+    p.alignment = ALIGN["center"]
+    p.paragraph_format.line_spacing = 1.0
+    after_fmt = fmt_snapshot(p)
+    if before_fmt != after_fmt:
+        line_diff = (before_fmt["line"], before_fmt["rule"]) \
+            != (after_fmt["line"], after_fmt["rule"])
+        why = "固定行距会裁切内嵌图片，" if line_diff else ""
+        audit.add(
+            blk["idx"], t,
+            "图片段解除固定行距" if line_diff else "图片段套版",
+            note=why + fmt_delta(before_fmt, after_fmt, "单倍行距并居中"),
+            rule="figures",
+        )
+
+
+def _render_references_heading(ctx, audit, blk, p):
+    """文献表标题写法归一与套版。"""
+    t = blk["type"]
+    want = next((b.get("label") for b in ctx.rules["blocks"]
+                 if b["type"] == "references" and b.get("label")), None)
+    old = block_text(p)
+    if want and old.strip() != want:
+        sig = reject_sig(old)
+        if audit.blocked(blk["idx"], "文献表标题归一", sig):
+            audit.add(blk["idx"], t, "文献表标题归一", old, old,
+                          "已驳回：保留原写法", rejected=True,
+                          rule="blocks:references/label", sig=sig)
+        elif text_locked(blk):
+            locked_note(audit, blk, "文献表标题归一", "blocks:references/label")
+        else:
+            replace_text(p, want)
+            audit.add(blk["idx"], t, "文献表标题归一", old, want, "仅改标题写法，条目未动",
+                          rule="blocks:references/label", sig=sig)
+    rh = ctx.rules["typography"].get("references_heading") or {}
+    rh_size = rh.get("size_pt", ctx.lv1.get("size_pt") or ctx.size)
+    rh_cn = rh.get("font_cn", ctx.lv1.get("font_cn", ctx.cn))
+    restyle_audited(
+        p, audit, blk["idx"], t, "文献表标题套版",
+        f"{rh_cn} {rh_size:g}pt {ALIGN_DESC[rh.get('align', ctx.lv1.get('align', 'center'))]}",
+        "typography.references_heading" if rh else "headings.level1",
+        tp=rh,
+        cn=rh_cn, latin=ctx.latin, line_multiple=ctx.line_mult,
+        size=rh_size, align=rh.get("align", ctx.lv1.get("align", "center")),
+        line_pt=head_line_pt(ctx.lv1, rh_size, ctx.line_pt), bold=False,
+    )
+
+
+def _render_semantic_block(ctx, audit, blk, p):
+    """补录注入的语义块套版（SEMANTIC 映射源自 fields_registry）。"""
+    t = blk["type"]
+    key, align, bold = SEMANTIC[t]
+    tp = ctx.rules["typography"].get(key) or ctx.rules["typography"]["body"]
+    if t == "classification" and ctx.rules["typography"].get("classification"):
+        tp = ctx.rules["typography"]["classification"]
+        align = tp.get("align", align)
+    sz = tp.get("size_pt", ctx.size)
+    use_latin = ctx.latin
+    ten = None
+    if t == "english_title":
+        ten = ctx.rules["typography"].get("title_en")
+        if ten:
+            tp = ten
+            sz = ten.get("size_pt", sz)
+            align = ten.get("align", align)
+            bold = ten.get("bold", bold)
+            use_latin = ten.get("font_latin", ctx.latin)
+        else:
+            sub = ctx.rules["typography"].get("subtitle") or {}
+            sz = min(sz, sub.get("size_pt", sz))
+    before = after = None
+    if t == "english_title":
+        before, after = round(sz * 0.9), round(sz * 0.15)
+    elif t == "english_authors":
+        after = round(sz * 0.6)
+    sem_rule = (
+        "typography.title_en" if (t == "english_title" and ten)
+        else f"typography.{key}" if ctx.rules["typography"].get(key)
+        else "typography.body"
+    )
+    restyle_audited(
+        p, audit, blk["idx"], t, "补录块套版",
+        f"{tp.get('font_cn', ctx.cn)} {sz:g}pt {ALIGN_DESC[align]}",
+        sem_rule, tp=tp,
+        cn=tp.get("font_cn", ctx.cn), latin=use_latin, size=sz, align=align,
+        line_multiple=ctx.line_mult, line_pt=ctx.line_pt, bold=bold,
+        before_pt=before, after_pt=after,
+    )
+
+
+def _render_heading(ctx, audit, blk, p):
+    """各级标题重编号与套版。层级超出本刊上限时记说明并返回 False，回落正文套版。"""
+    t = blk["type"]
+    hd = ctx.hd
+    level = blk.get("level") or int(t[-1])
+    levels = hd.get("levels") or []
+    max_level = hd.get("max_level") or len(levels)
+    if level > max_level or len(levels) < level:
+        audit.add(
+            blk["idx"], t, "标题层级超出本刊",
+            note=f"该刊只排到 {max_level} 级；本段按正文套版，编号不重写",
+            changed=False,
+            rule="headings.max_level" if "max_level" in hd else "headings",
+        )
+        return False
+
+    old = block_text(p)
+    numeric = str(hd.get("numbering", "")).startswith("numeric")
+    core, _stripped = strip_number_prefix(old.strip(), level, hd)
+    core_norm = re.sub(r"\s", "", core)
+    sec_no = ctx.sec_no
+
+    if numeric:
+        if level == 1:
+            sec_no[1] += 1
+            sec_no[2] = sec_no[3] = sec_no[4] = 0
+            nums = [sec_no[1]]
+        elif level == 2:
+            sec_no[2] += 1
+            sec_no[3] = sec_no[4] = 0
+            nums = [sec_no[1], sec_no[2]]
+        elif level == 3:
+            sec_no[3] += 1
+            sec_no[4] = 0
+            nums = [sec_no[1], sec_no[2], sec_no[3]]
+        else:
+            sec_no[4] += 1
+            nums = [sec_no[1], sec_no[2], sec_no[3], sec_no[4]]
+        it = iter(nums)
+        head = re.sub(r"\d+", lambda _m, _it=it: str(next(_it)), levels[level - 1], count=len(nums))
+        new = f"{head} {core}"
+    elif level == 1:
+        if core_norm in [re.sub(r"\s", "", s) for s in hd.get("unnumbered_sections", [])]:
+            new = hd.get("intro_title_text", core)
+        else:
+            sec_no[1] += 1
+            sec_no[2] = sec_no[3] = sec_no[4] = 0
+            new = fill_level_template(levels[0], sec_no[1]) + core
+    elif level == 2:
+        sec_no[2] += 1
+        sec_no[3] = sec_no[4] = 0
+        new = fill_level_template(levels[1], sec_no[2]) + core
+    elif level == 3:
+        sec_no[3] += 1
+        sec_no[4] = 0
+        new = fill_level_template(levels[2], sec_no[3]) + core
+    else:
+        sec_no[4] += 1
+        new = fill_level_template(levels[3], sec_no[4]) + core
+
+    if new != old:
+        sig = reject_sig(old)
+        if audit.blocked(blk["idx"], "标题重新编号", sig):
+            audit.add(blk["idx"], t, "标题重新编号", old, new,
+                          "已驳回：保留原编号", rejected=True,
+                          rule="headings.numbering", sig=sig)
+        elif text_locked(blk):
+            locked_note(audit, blk, "标题重新编号", "headings.numbering")
+        else:
+            replace_text(p, new)
+            audit.add(blk["idx"], t, "标题重新编号", old, new,
+                          "仅改编号前缀，标题文字未动",
+                          rule="headings.numbering", sig=sig)
+    if level == 1:
+        audit.sec = core
+
+    lv = ctx.lv1 if level == 1 else (hd.get(f"level{level}") or {})
+    inline = level >= 4 and bool(lv.get("inline_with_body"))
+    lv_cn = lv.get("font_cn") or ctx.cn
+    lv_size = lv.get("size_pt") or ctx.size
+    lv_al = lv.get("align") or ("center" if level == 1 else "left")
+    if inline:
+        restyle_audited(
+            p, audit, blk["idx"], t, "标题套版",
+            f"{ctx.cn} {ctx.size:g}pt，{ALIGN_DESC[lv_al]}（行内四级，按正文套版）",
+            f"headings.level{level}~", tp=lv,
+            cn=ctx.cn, latin=ctx.latin, size=ctx.size, align=lv_al,
+            line_pt=ctx.line_pt, line_multiple=ctx.line_mult,
+            indent=ctx.indent, bold=False, drop_numbering=True,
+        )
+    else:
+        restyle_audited(
+            p, audit, blk["idx"], t, "标题套版",
+            f"{lv_cn} {lv_size:g}pt，{ALIGN_DESC[lv_al]}",
+            "headings.level1" if level == 1 else f"headings.level{level}~", tp=lv,
+            cn=lv_cn, latin=ctx.latin, size=lv_size, align=lv_al,
+            line_pt=head_line_pt(lv, lv_size, ctx.line_pt),
+            line_multiple=ctx.line_mult,
+            indent=lv.get("indent_chars") if level > 1 else None,
+            bold=lv.get("bold", False), drop_numbering=True,
+        )
+    return True
+
+
+def _render_title(ctx, audit, blk, p):
+    """显式 title 块防御性套版（外部直接构造 IR 时使用）。"""
+    t = blk["type"]
+    tp_t = ctx.rules["typography"]["title"]
+    t_def = [k for k, f in (("title_size_pt", "size_pt"),
+                            ("title_font_cn", "font_cn")) if f not in tp_t]
+    t_def.append("title_line_mult")
+    sz = tp_t.get("size_pt", DEFAULTS["title_size_pt"][0])
+    restyle_audited(
+        p, audit, blk["idx"], t, "文章标题套版",
+        f"{sz:g}pt，行距 {round(sz * DEFAULTS['title_line_mult'][0])}pt" + presumed(t_def),
+        "typography.title" + ("~" if t_def else ""), tp=tp_t,
+        cn=tp_t.get("font_cn", DEFAULTS["title_font_cn"][0]), latin=ctx.latin,
+        size=sz, align="center",
+        line_pt=round(sz * DEFAULTS["title_line_mult"][0]), bold=False,
+        before_pt=round(sz * 0.2), after_pt=round(sz * 0.25),
+        letter_spacing=tp_t.get("letter_spacing_pt"),
+    )
+
+
+def _render_abstract_or_keywords(ctx, audit, blk, p):
+    """摘要与关键词块的缩进清理、字符归一、标签/分隔符归一及套版。"""
+    t = blk["type"]
+    strip_leading_indent_audited(p, audit, blk["idx"], t, ctx.indent)
+    source_before = block_text(p)
+    if t == "abstract":
+        normalize_body_chars_audited(p, blk, audit)
+    want = next((b.get("label") for b in ctx.rules["blocks"]
+                 if b["type"] == t and b.get("lang") == "zh" and b.get("label")), None)
+    old = block_text(p)
+    audit_before = source_before if t == "abstract" else old
+    if want:
+        m = re.match(r"^(内容摘要|内容提要|摘\s*要|提\s*要|关\s*键\s*词)\s*[:：]", old)
+        if m and not old.startswith(want):
+            sig = reject_sig(old)
+            if audit.blocked(blk["idx"], "标签归一", sig):
+                audit.add(blk["idx"], t, "标签归一", audit_before, block_text(p),
+                              "已驳回：保留原标签", rejected=True,
+                              rule=f"blocks:{t}/zh/label", sig=sig)
+            else:
+                replace_prefix(p, m.end(), want)
+                audit.add(blk["idx"], t, "标签归一", audit_before, block_text(p),
+                              "仅改标签前缀，正文文字未动",
+                              rule=f"blocks:{t}/zh/label", sig=sig)
+
+    sep = next((b.get("separator") for b in ctx.rules["blocks"]
+                if b["type"] == "keywords" and b.get("lang") == "zh"), None)
+    if t == "keywords" and sep and want and block_text(p).startswith(want):
+        before_kw = block_text(p)
+        items = split_keywords(before_kw[len(want):], sep)
+        new_kw = want + sep.join(items)
+        if new_kw != before_kw and len(items) >= 2:
+            sig = reject_sig(before_kw)
+            if audit.blocked(blk["idx"], "关键词分隔符归一", sig):
+                audit.add(blk["idx"], t, "关键词分隔符归一", before_kw, new_kw,
+                              "已驳回：保留原分隔符", rejected=True,
+                              rule="blocks:keywords/zh/separator", sig=sig)
+            else:
+                replace_after(p, len(want), sep.join(items))
+                audit.add(blk["idx"], t, "关键词分隔符归一", before_kw, block_text(p),
+                              f"改为「{sep}」，共 {len(items)} 个关键词，词条文字未动",
+                              rule="blocks:keywords/zh/separator", sig=sig)
+
+    if t == "keywords":
+        normalize_body_chars_audited(p, blk, audit)
+
+    key = (
+        ("abstract_en" if t == "abstract" else "keywords_en") if blk.get("lang") == "en"
+        else ("abstract" if t == "abstract" else "keywords")
+    )
+    absp = ctx.rules["typography"].get(key) or ctx.rules["typography"].get("abstract") or {}
+    abs_own_line = (absp.get("line_spacing") or {}).get("value_pt") \
+        or (absp.get("line_spacing") or {}).get("equivalent_exact_pt")
+    abs_ls = abs_own_line or ctx.line_pt
+    abs_rule_mode = (absp.get("line_spacing") or {}).get("mode") == "at_least"
+    abs_rule = (
+        f"typography.{key}" if ctx.rules["typography"].get(key)
+        else "typography.abstract" if ctx.rules["typography"].get("abstract")
+        else "typography.body"
+    )
+    if not abs_own_line and ctx.line_def:
+        abs_rule += "~"
+    abs_line = (
+        f"行距 {abs_ls:g}pt" + (presumed(ctx.line_def) if not abs_own_line else "")
+        if abs_ls else ctx.line_desc
+    )
+    abs_target = f"{absp.get('font_cn', ctx.cn)} {absp.get('size_pt', ctx.size):g}pt，" + abs_line
+    restyle_audited(
+        p, audit, blk["idx"], t,
+        "摘要套版" if t == "abstract" else "关键词套版",
+        abs_target, abs_rule, tp=absp,
+        cn=absp.get("font_cn", ctx.cn), latin=ctx.latin, line_multiple=ctx.line_mult,
+        size=absp.get("size_pt", ctx.size), align="both", line_pt=abs_ls,
+        line_rule="at_least" if abs_rule_mode else "exact", indent=ctx.indent,
+    )
+
+
+def _render_author_note(ctx, audit, blk, p):
+    """文末作者简介套版。"""
+    t = blk["type"]
+    an = ctx.rules["typography"].get("author_note") or {}
+    an_own_line = (an.get("line_spacing") or {}).get("value_pt")
+    an_def = [] if an_own_line else ["author_note_line_mult"]
+    sz = an.get("size_pt", ctx.size)
+    an_ls = an_own_line or round(sz * DEFAULTS["author_note_line_mult"][0], 1)
+    lab = (next((b.get("label") for b in ctx.rules["blocks"]
+                 if b["type"] == "author_note"), "") or "作者简介").strip()
+    an_rule = ("typography.author_note" if an else "typography.body") + ("~" if an_def else "")
+    if p.text.strip() == lab:
+        restyle_audited(
+            p, audit, blk["idx"], t, "作者简介套版",
+            f"{an.get('label_font_cn', DEFAULTS['author_note_label_font_cn'][0])} {sz:g}pt"
+            + presumed(an_def),
+            an_rule, tp=an,
+            cn=an.get("label_font_cn", DEFAULTS["author_note_label_font_cn"][0]),
+            latin=ctx.latin, size=sz,
+            align=an.get("heading_align", "left"), line_pt=an_ls,
+            indent=an.get("heading_indent_chars") or ctx.indent,
+        )
+    else:
+        restyle_audited(
+            p, audit, blk["idx"], t, "作者简介套版",
+            f"{an.get('font_cn', ctx.cn)} {sz:g}pt" + presumed(an_def),
+            an_rule, tp=an,
+            cn=an.get("font_cn", ctx.cn), latin=ctx.latin, size=sz,
+            align="both", line_pt=an_ls, indent=ctx.indent,
+        )
+
+
+def _render_reference_item(ctx, audit, blk, p):
+    """参考文献条目编号归一、悬挂/首行缩进及套版。"""
+    t = blk["type"]
+    rl = ctx.rules["citation"].get("reference_list", {})
+    hang = rl.get("hanging_indent_chars")
+
+    old_prefix, num = ref_number_prefix(block_text(p))
+    if old_prefix is not None:
+        new_prefix = format_ref_number(rl.get("number_format"), num, rl.get("space_after_number"))
+        if new_prefix and new_prefix.rstrip() != old_prefix.rstrip():
+            before_txt = block_text(p)
+            sig = reject_sig(before_txt)
+            if audit.blocked(blk["idx"], "文献条目编号归一", sig):
+                audit.add(blk["idx"], t, "文献条目编号归一", before_txt, before_txt,
+                              "已驳回：保留原编号写法", rejected=True,
+                              rule="citation.reference_list.number_format", sig=sig)
+            elif text_locked(blk):
+                locked_note(audit, blk, "文献条目编号归一",
+                            "citation.reference_list.number_format")
+            else:
+                replace_prefix(p, len(old_prefix), new_prefix)
+                audit.add(blk["idx"], t, "文献条目编号归一", before_txt, block_text(p),
+                              f"编号写法改为 {new_prefix.strip()}，条目内容未动",
+                              rule="citation.reference_list.number_format", sig=sig)
+
+    ref_tp = ctx.rules["typography"].get("references") or {}
+    r_size = ref_tp.get("size_pt", ctx.size)
+    ref_ls = ref_tp.get("line_spacing") or {}
+    ref_own_line = ref_ls.get("value_pt") or ref_ls.get("equivalent_exact_pt")
+    ref_line = ref_own_line or ctx.line_pt
+    before_fmt = fmt_snapshot(p)
+    restyle(p, cn=ref_tp.get("font_cn", ctx.cn), latin=ctx.latin, size=r_size,
+            line_multiple=ctx.line_mult, align="both", line_pt=ref_line, indent=None, bold=False)
+    if ref_tp.get("line_single"):
+        p.paragraph_format.line_spacing = 1.0
+    if hang:
+        set_hanging(p, hang)
+    elif rl.get("indent_chars"):
+        set_chars_indent(p, rl["indent_chars"])
+    after_fmt = fmt_snapshot(p)
+
+    ind_dedicated = False
+    if before_fmt["ind"] != after_fmt["ind"]:
+        if hang:
+            audit.add(blk["idx"], t, "参考文献悬挂缩进", after=f"{hang:g} 字符",
+                          rule="citation.reference_list.hanging_indent_chars")
+            ind_dedicated = True
+        elif rl.get("indent_chars"):
+            audit.add(blk["idx"], t, "参考文献缩进", after=f"{rl['indent_chars']:g} 字符",
+                          rule="citation.reference_list.indent_chars")
+            ind_dedicated = True
+    if ind_dedicated:
+        before_fmt["ind"] = after_fmt["ind"]
+    if before_fmt != after_fmt:
+        if ref_tp.get("line_single"):
+            ref_desc = "单倍行距"
+        elif ref_line:
+            ref_desc = f"行距 {ref_line:g}pt" + (presumed(ctx.line_def) if not ref_own_line else "")
+        else:
+            ref_desc = ctx.line_desc
+        ref_rule = ("typography.references" if ref_tp else "typography.body") \
+            + ("~" if (not ref_own_line and ctx.line_def) else "")
+        audit.add(
+            blk["idx"], t, "参考文献条目套版",
+            note=fmt_delta(before_fmt, after_fmt,
+                           f"{ref_tp.get('font_cn', ctx.cn)} {r_size:g}pt，{ref_desc}"),
+            rule=ref_rule,
+        )
+
+
+def _render_caption(ctx, audit, blk, p):
+    """表题与图题间隔归一及套版。"""
+    t = blk["type"]
+    tables_cfg = ctx.rules["tables"]
+    size_cap = tables_cfg.get("caption_size_pt", ctx.size)
+    cap_font_def = "caption_font_cn" not in tables_cfg
+    font_cap = tables_cfg.get("caption_font_cn", DEFAULTS["caption_font_cn"][0])
+    gap_kind = (tables_cfg.get("caption_gap")
+                or (ctx.rules.get("figures") or {}).get("caption_gap")
+                or DEFAULTS["caption_gap"][0])
+    pad = CAPTION_GAP.get(gap_kind, "  ")
+    gap_rule = (
+        "tables.caption_gap" if "caption_gap" in tables_cfg
+        else "figures.caption_gap" if "caption_gap" in (ctx.rules.get("figures") or {})
+        else "tables.caption_gap~"
+    )
+    m = re.match(r"^(表|图)\s*(\d+)\s*(.*)$", block_text(p).strip())
+    if m:
+        old_cap = block_text(p)
+        new_cap = f"{m.group(1)}{m.group(2)}{pad}{m.group(3)}".rstrip()
+        if new_cap != old_cap:
+            sig = reject_sig(old_cap)
+            if audit.blocked(blk["idx"], "题注归一", sig):
+                audit.add(blk["idx"], t, "题注归一", old_cap, new_cap,
+                              "已驳回：保留原题注", rejected=True, rule=gap_rule, sig=sig)
+            elif text_locked(blk):
+                locked_note(audit, blk, "题注归一", gap_rule)
+            else:
+                replace_text(p, new_cap)
+                audit.add(blk["idx"], t, "题注归一", old_cap, new_cap,
+                              f"编号与标题间隔改为「{gap_kind}」，题注文字未动",
+                              rule=gap_rule, sig=sig)
+    cap_def = (["caption_font_cn"] if cap_font_def else []) + (["body_line_pt"] if ctx.line_def else [])
+    cap_rule = "tables.caption_size_pt~" if (cap_def or "caption_size_pt" not in tables_cfg) else "tables.caption_size_pt"
+    restyle_audited(
+        p, audit, blk["idx"], t, "题注套版",
+        f"{font_cap} {size_cap:g}pt 居中" + presumed(cap_def),
+        cap_rule,
+        cn=font_cap, latin=ctx.latin, size=size_cap, align="center",
+        line_multiple=ctx.line_mult, line_pt=ctx.line_pt, bold=False,
+    )
+
+
+def _render_table_note(ctx, audit, blk, p):
+    """表注套版。"""
+    t = blk["type"]
+    nl = ctx.rules["tables"].get("note_layers") or [{}]
+    note_def = ["note_size_pt"] if (not nl[0] or "size_pt" not in nl[0]) else []
+    note_sz = nl[0].get("size_pt", DEFAULTS["note_size_pt"][0])
+    restyle_audited(
+        p, audit, blk["idx"], t, "表注套版",
+        f"{ctx.cn} {note_sz:g}pt 左对齐" + presumed(note_def),
+        "tables.note_layers" + ("~" if (note_def or not ctx.rules["tables"].get("note_layers")) else ""),
+        tp=nl[0],
+        cn=ctx.cn, latin=ctx.latin, size=note_sz, align="left",
+        line_pt=ctx.line_pt, line_multiple=ctx.line_mult,
+    )
+
+
+def _render_equation(ctx, audit, blk, p):
+    """独立公式段改最小值行距，避免固定行距裁切分式与上下标。"""
+    t = blk["type"]
+    before_fmt = fmt_snapshot(p)
+    restyle(p, cn=ctx.cn, latin=ctx.latin, size=ctx.size, align=None,
+            line_pt=ctx.line_pt, line_multiple=ctx.line_mult, line_rule="at_least")
+    after_fmt = fmt_snapshot(p)
+    if before_fmt != after_fmt:
+        tgt = ("行距随正文倍数设置" if ctx.line_mult
+               else f"行距最小值 {ctx.line_pt:g}pt" + presumed(ctx.line_def))
+        audit.add(
+            blk["idx"], t, "公式段行距",
+            note=fmt_delta(before_fmt, after_fmt, tgt) + "：固定值会裁掉分式与上下标",
+            rule="typography.body" + ("~" if ctx.line_def else ""),
+        )
+
+
+def _render_body_fallback(ctx, audit, blk, p):
+    """正文及回落块的字符归一与正文套版。"""
+    t = blk["type"]
+    if t == "body":
+        strip_leading_indent_audited(p, audit, blk["idx"], t, ctx.indent)
+        normalize_body_chars_audited(p, blk, audit)
+    before_fmt = fmt_snapshot(p)
+    restyle(p, cn=ctx.cn, latin=ctx.latin, size=ctx.size, align="both",
+            line_pt=ctx.line_pt, indent=ctx.indent,
+            line_multiple=ctx.line_mult, line_rule=ctx.line_rule)
+    after_fmt = fmt_snapshot(p)
+    if before_fmt != after_fmt:
+        audit.add(
+            blk["idx"], t, "正文套版",
+            note=fmt_delta(before_fmt, after_fmt, f"{ctx.cn} {ctx.size:g}pt，{ctx.line_desc}"),
+            rule="typography.body" + ("~" if ctx.line_def else ""),
+        )
+
+
+def _render_block(ctx, audit, blk, p):
+    """按块类型分发到对应的排版处理器。"""
+    t = blk["type"]
+    apply_word_style(p, ctx.doc, t, ctx.rules, blk["idx"], audit)
+
+    if t == "front_matter":
+        _render_front_matter(ctx, audit, blk, p)
+    elif t == "table":
+        _render_table(ctx, audit, blk, p)
+    elif isinstance(p, Table):
+        audit.add(
+            blk["idx"], t, "公式（伪表格）原样保留",
+            note="1 行表格排版的公式与编号不做改动，避免拆散公式对象与编号的对应关系",
+            changed=False,
+        )
+    elif t == "figure":
+        _render_figure(ctx, audit, blk, p)
+    elif t == "references_heading":
+        _render_references_heading(ctx, audit, blk, p)
+    elif t in SEMANTIC:
+        _render_semantic_block(ctx, audit, blk, p)
+    elif t in ("heading1", "heading2", "heading3", "heading4"):
+        if not _render_heading(ctx, audit, blk, p):
+            _render_body_fallback(ctx, audit, blk, p)
+    elif t == "title":
+        _render_title(ctx, audit, blk, p)
+    elif t in ("abstract", "keywords"):
+        _render_abstract_or_keywords(ctx, audit, blk, p)
+    elif t == "author_note":
+        _render_author_note(ctx, audit, blk, p)
+    elif t == "reference_item":
+        _render_reference_item(ctx, audit, blk, p)
+    elif t in ("table_caption", "figure_caption"):
+        _render_caption(ctx, audit, blk, p)
+    elif t == "table_note":
+        _render_table_note(ctx, audit, blk, p)
+    elif t == "equation":
+        _render_equation(ctx, audit, blk, p)
+    else:
+        _render_body_fallback(ctx, audit, blk, p)
+
+
+def _finalize_and_write_outputs(doc, ir, rules, audit, rejects, out):
+    """处理脚注、落盘成品与审计 JSON，并打印终端汇总。"""
+    fn_count, fn_desc, fn_external = style_footnotes(doc, rules)
+    align_footnote_numbering(doc, rules, audit)
+    if fn_count:
+        audit.add(-2, "footnote", "脚注正文套版",
+                  note=f"{fn_count} 条脚注改为 {fn_desc}",
+                  rule="typography.footnote")
+    if fn_external:
+        audit.add(
+            -2, "footnote", "外部脚注关系未处理",
+            note=f"{fn_external} 条外部脚注关系未处理（TargetMode=External"
+                 f" 的外部超链接式脚注没有可解析部件，套版与体检都够不着，"
+                 f"已原样保留）",
+            changed=False,
+        )
+
+    doc.save(str(out))
+    sanitize_docx(out)
+
+    audit_path = out.with_suffix(".audit.json")
+    audit_path.write_text(
+        json.dumps(
+            {
+                "source": ir["source"],
+                "target": rules["journal"]["name_zh"],
+                "items": audit.items,
+                "assumptions": rules.get("assumptions") or [],
+                "assumption_sections": assume_groups.section_map(
+                    rules.get("assumptions"),
+                    (rules.get("verification") or {}).get("extraction"),
+                ),
+                "rejected": sorted(rejects),
+                "checked_blocks": audit.blocks_seen,
+                "changed_blocks": len({
+                    it["idx"] for it in audit.items
+                    if it.get("changed", True)
+                    and not it.get("rejected")
+                    and not str(it["idx"]).startswith("-")
+                }),
+                "fields": ir.get("fields") or {},
+            },
+            ensure_ascii=False, indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    print(f"已生成: {out}")
+    print(f"审计条目: {len(audit.items)} 条 → {audit_path.name}")
+    if rejects:
+        print(f"已驳回: {len(rejects)} 条改动（保留原文）")
+    kinds = {}
+    for it in audit.items:
+        kinds[it["action"]] = kinds.get(it["action"], 0) + 1
+    for k, v in sorted(kinds.items(), key=lambda x: -x[1]):
+        print(f"   {v:4d}  {k}")
+    if ir.get("unsupported_content_blocks"):
+        print(f"未处理内容块: {ir['unsupported_content_blocks']} 个"
+              f"（内容控件里未识别的块级节点、取空或嵌套超过 "
+              f"{SDT_MAX_DEPTH} 层的内容控件，已原样保留）")
+    if fn_external:
+        print(f"{fn_external} 条外部脚注关系未处理"
+              f"（外部超链接式脚注没有可解析部件，已原样保留）")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ir")
@@ -1938,28 +2479,8 @@ def main():
 
     ir = json.loads(Path(a.ir).read_text(encoding="utf-8"))
     rules = json.loads(Path(a.ruleset).read_text(encoding="utf-8"))
+    _validate_ruleset_or_exit(rules, a.ruleset)
 
-    # F13：规则集缺字段不在渲染中途裸 KeyError（那会被上层一律翻译成
-    # 「稿件结构超出当前识别范围」，把锅甩给稿件——失败且误诊）。入口按
-    # 清单一次报全，带专属前缀输出到 stderr 后干净退出，traceback 不外泄；
-    # 上层识别前缀即可翻译成「规则集不完整」的友好页，不再误诊稿件。
-    missing = missing_required_keys(rules)
-    if missing:
-        rid = (rules.get("journal") or {}).get("id") or Path(a.ruleset).stem
-        for ref in missing:
-            # 形态不符的条目自带「路径 形态不符：期望 X」（F13STR），与
-            # 「缺少字段」分开措辞——键在但类型错了，不是键不在
-            path, sep, expect = ref.partition(" 形态不符：期望 ")
-            sec = SECTION_NAMES.get(path.split(".")[0], path.split(".")[0])
-            if sep:
-                print(f"{RULESET_ERR_PREFIX} 规则集 {rid} 字段 {path} "
-                      f"形态不符：期望 {expect}（章节 {sec}）", file=sys.stderr)
-            else:
-                print(f"{RULESET_ERR_PREFIX} 规则集 {rid} 缺少字段 {ref}"
-                      f"（章节 {sec}）", file=sys.stderr)
-        raise SystemExit(1)
-
-    src = Path(a.ir).with_suffix("")
     src_docx = Path(a.ir.replace(".ir.json", ".docx"))
     doc = Document(str(src_docx))
 
@@ -1969,804 +2490,25 @@ def main():
         rejects = set(raw.get("ids", []) if isinstance(raw, dict) else raw)
 
     audit = Audit(rejects)
-    body = rules["typography"]["body"]
-    cn, latin = body["font_cn"], body.get("font_latin", "Times New Roman")
-    size = body["size_pt"]
-    # 行距：倍数行距（「1.5 倍」）直接写成 Word 倍数；固定值用 value_pt；
-    # 其余倍数若规则集已给出折算依据（equivalent_exact_pt）才折算成固定值，
-    # 代码不猜系数
-    ls = body["line_spacing"]
-    line_mult = ls["value"] if ls.get("mode") == "multiple" else None
-    line_pt = None if line_mult else (ls.get("value_pt") or ls.get("equivalent_exact_pt")
-                                      or DEFAULTS["body_line_pt"][0])
-    # 规则集写「最小值 N 磅」时按 atLeast 写入：固定值会裁掉超过行高的
-    # 上标/分式，最小值只保底不封顶。未声明时沿用固定值（中文刊常态）。
-    line_rule = "at_least" if ls.get("mode") == "at_least" else "exact"
-    # 行距兜底值是代码约定：用到的审计条目要标缺省（F30）
-    line_def = [] if (line_mult or ls.get("value_pt") or ls.get("equivalent_exact_pt")) \
-        else ["body_line_pt"]
-    line_desc = (f"{line_mult:g} 倍行距" if line_mult
-                 else f"行距 {line_pt:g}pt" + presumed(line_def))
-    indent = body["first_line_indent_chars"]
-    hd = rules["headings"]
-    lv1 = hd["level1"]
+    ctx = _RenderCtx(doc, ir, rules, audit)
 
-    # 页面设置：与规则集真有差异才出条目。第二遍渲染时版式已合规，
-    # 审计不该有一条「无差异」记录——每条目都必须对应一次真实改动。
-    # 容差 0.05mm：mm↔twips 往返的舍入误差实测 ≤0.009mm（半 twip 刻度），
-    # 而真实设置差异至少 0.1mm，两者差一个数量级以上
-    # 页面设置遍历全部节（F32）：只设 sections[0] 的话，分节符造出的其余节
-    # 保持 Word 默认版面。任一节不合规即整组设置（幂等：全合规后不再出条目）。
-    secs = list(doc.sections)
+    _apply_page_setup(doc, rules, audit)
+    elems = _index_body_elements(doc)
 
-    def page_diffs():
-        def off(cur, want):
-            return cur is None or abs(cur.mm - want) > 0.05
-        diffs = []
-        if any(off(s.page_width, rules["page"]["size_mm"]["width"])
-               or off(s.page_height, rules["page"]["size_mm"]["height"])
-               for s in secs):
-            diffs.append("纸张")
-        for side in ("top", "bottom", "left", "right"):
-            if any(off(getattr(s, f"{side}_margin"), rules["page"]["margin_mm"][side])
-                   for s in secs):
-                diffs.append(side)
-        return diffs
-
-    if page_diffs():
-        for sec in secs:
-            sec.page_width = Mm(rules["page"]["size_mm"]["width"])
-            sec.page_height = Mm(rules["page"]["size_mm"]["height"])
-            for side in ("top", "bottom", "left", "right"):
-                setattr(sec, f"{side}_margin", Mm(rules["page"]["margin_mm"][side]))
-        mg = rules["page"]["margin_mm"]
-        mg_txt = "，".join(f"{cn}{mg[side]:g}" for side, cn in
-                           (("top", "上"), ("bottom", "下"), ("left", "左"), ("right", "右")))
-        audit.add(-1, "page", "页面设置",
-                  note=f"纸张 {rules['page']['size']}，页边距 {mg_txt} mm"
-                       f"（应用于全部 {len(secs)} 节）",
-                  rule="page.margin_mm")
-
-    # 建立 idx → 元素映射。sdt 内容控件整块占一个槽位，其内的段落/表格下钻
-    # 展开成列表挂在同一槽位，由块的 sdt_pos 取用（F24，见 elem_of）——槽位
-    # 编号与 IR 的 idx 仍同源，不会让按 body 子元素定位的其它环节错位。
-    elems = {}
-    for i, child in enumerate(doc.element.body):
-        if child.tag == qn("w:p"):
-            elems[i] = Paragraph(child, doc)
-        elif child.tag == qn("w:tbl"):
-            elems[i] = Table(child, doc)
-        elif child.tag == qn("w:sdt"):
-            # 与 parse_docx._sdt_blocks 同一套递归展开（SDTNEST）：内嵌 sdt
-            # 继续展开直到取尽段落/表格，未识别叶节点已由解析端计数进 IR
-            sdt_els, _unknown = _sdt_blocks(child.find(qn("w:sdtContent")))
-            inner = [Paragraph(e, doc) if e.tag == qn("w:p") else Table(e, doc)
-                     for e in sdt_els]
-            if inner:
-                elems[i] = inner
-
-    # 一级标题起始号：introduction 编 1（多数刊）或 0（管理科学学报）
-    sec_no = {1: hd.get("intro_number", 1) - 1, 2: 0, 3: 0, 4: 0}
-    table_no = 0
-    figure_no = 0
-    fm_index = 0
     for blk in ir["blocks"]:
         el = elem_of(blk, elems)
         if el is None:
             continue
-        # 只数真正取到元素、进过分支判断的块：取不到元素的块没被核对，
-        # 把它算进「已核对」就是虚增覆盖率
         audit.blocks_seen += 1
         if blk.get("sdt_pos") is not None:
-            # sdt 内块的审计键带「槽.序」：同槽多块的条目 id 仍然唯一、可驳回
             blk = {**blk, "idx": f'{blk["idx"]}.{blk["sdt_pos"]}'}
-        p = el
-        t = blk["type"]
-        # 样式映射（DESIGN §9.2）：规则集声明了 Word 样式名才套；只改样式名，
-        # 后面的逐项套版照常执行，样式里没声明的值不会被带进成品。
-        apply_word_style(p, doc, t, rules, blk["idx"], audit)
-
-        if t == "front_matter":
-            fm_index += 1
-            txt = p.text.strip()
-            title_tp = rules["typography"]["title"]
-            sub_tp = rules["typography"].get("subtitle")
-            s_def = []
-            if sub_tp is None:
-                # 副标题样式整条未声明：字号字体取代码缺省（F30），要标缺省
-                sub_tp = {"font_cn": DEFAULTS["subtitle_font_cn"][0],
-                          "size_pt": DEFAULTS["subtitle_size_pt"][0]}
-                s_def = ["subtitle_font_cn", "subtitle_size_pt"]
-            s_def.append("subtitle_line_mult")   # 副标题行距折算恒为代码约定
-            if fm_index == 1:
-                t_def = [k for k, f in (("title_size_pt", "size_pt"),
-                                        ("title_font_cn", "font_cn")) if f not in title_tp]
-                t_def.append("title_line_mult")  # 标题行距折算恒为代码约定
-                sz = title_tp.get("size_pt", DEFAULTS["title_size_pt"][0])
-                restyle_audited(p, audit, blk["idx"], t, "文章标题套版",
-                                f"{sz:g}pt，行距 {round(sz * DEFAULTS['title_line_mult'][0])}pt"
-                                + presumed(t_def),
-                                "typography.title" + ("~" if t_def else ""), tp=title_tp,
-                                cn=title_tp.get("font_cn", DEFAULTS["title_font_cn"][0]),
-                                latin=latin, size=sz,
-                                align="center", line_pt=round(sz * DEFAULTS["title_line_mult"][0]),
-                                bold=False,
-                                before_pt=round(sz * 0.2), after_pt=round(sz * 0.25),
-                                letter_spacing=title_tp.get("letter_spacing_pt"))
-            elif fm_index == 2 and txt.startswith(("——", "—", "-")):
-                sz = sub_tp.get("size_pt", DEFAULTS["subtitle_size_pt"][0])
-                restyle_audited(p, audit, blk["idx"], t, "副标题套版",
-                                f"{sz:g}pt" + presumed(s_def),
-                                "typography.subtitle~", tp=sub_tp,
-                                cn=sub_tp.get("font_cn", DEFAULTS["subtitle_font_cn"][0]),
-                                latin=latin, size=sz,
-                                align="center", line_pt=round(sz * DEFAULTS["subtitle_line_mult"][0]),
-                                bold=False,
-                                after_pt=round(sz * 0.2))
-            else:
-                # 作者署名：期刊可单独定字体字号（如四号楷体），未定则随正文
-                au = rules["typography"].get("authors") or {}
-                asz = au.get("size_pt", size)
-                al = au.get("align", "center")
-                restyle_audited(p, audit, blk["idx"], t, "作者署名套版",
-                                f"{au.get('font_cn', cn)} {asz:g}pt {ALIGN_DESC[al]}"
-                                + presumed(["authors_line_mult"]),
-                                # 该刊没单列 authors 样式时随正文，依据就是正文样式
-                                "typography.authors" if au else "typography.body~", tp=au,
-                                cn=au.get("font_cn", cn), latin=latin, size=asz,
-                                align=al,
-                                # 正文用倍数行距时 line_pt 为 None，作者行按自身字号取 1.5 倍
-                                line_pt=max(line_pt or 0,
-                                            round(asz * DEFAULTS["authors_line_mult"][0])),
-                                bold=False,
-                                before_pt=round(asz * 0.15), after_pt=round(asz * 0.9))
-            continue
-
-        if t == "table":
-            table_no += 1
-            bp = rules["tables"]["border_pt"]
-            tbl_def = "font_size_pt" not in rules["tables"]
-            tbl_size = rules["tables"].get("font_size_pt", DEFAULTS["table_font_size_pt"][0])
-            before_tbl = table_snapshot(p)
-            apply_table(p, bp, tbl_size, cn, latin)
-            after_tbl = table_snapshot(p)
-            # 本来就合规的三线表不出条目：同刊重跑审计里不再重出这批「改动」
-            if before_tbl != after_tbl:
-                # 边框分两层比：val/sz 是三线表的「形状」，space/color 是套版时
-                # 按规范统一重写的「上色」（间距 0、黑色）；表内 run 除中西文字体、
-                # 字号外，set_run 写 ascii 时会一并重写 w:hAnsi。分开比，说明才
-                # 能写清这次到底改了什么——只换了颜色的表不该说成「重设为三线表」
-                def b_shape(tb):
-                    return {k: v[:2] for k, v in tb["borders"].items()}
-
-                def cb_shape(tb):
-                    return [tuple(c[:3] for c in cell[0]) for cell in tb["cells"]]
-
-                def fonts_of(tb, part):
-                    return [[f[part] for f in cell[1]] for cell in tb["cells"]]
-
-                bits = []
-                if (b_shape(before_tbl) != b_shape(after_tbl)
-                        or cb_shape(before_tbl) != cb_shape(after_tbl)):
-                    n_old = sum(1 for cb, _f in before_tbl["cells"] if cb)
-                    bits.append(f"边框重设为三线表：顶/底 {bp['top']:g}/{bp['bottom']:g} 磅、"
-                                f"栏目线 {bp['header_bottom']:g} 磅"
-                                + (f"，清除原有 {n_old} 处单元格级边框" if n_old else ""))
-                elif (before_tbl["borders"] != after_tbl["borders"]
-                        or [cell[0] for cell in before_tbl["cells"]]
-                        != [cell[0] for cell in after_tbl["cells"]]):
-                    bits.append("边框按三线表规范重写：颜色统一为黑色、间距归 0")
-                border_bits = bool(bits)
-                if fonts_of(before_tbl, 0) != fonts_of(after_tbl, 0):
-                    bits.append(f"表内文字改为 {tbl_size:g}pt"
-                                + presumed(["table_font_size_pt"] if tbl_def else []))
-                elif fonts_of(before_tbl, 1) != fonts_of(after_tbl, 1):
-                    bits.append(f"表内西文字体（hAnsi）统一为 {latin}")
-                # 表内字号走缺省值时不再挂在 border_pt 的依据下（F30）
-                rule = ("tables.border_pt" if border_bits else
-                        "tables.font_size_pt" + ("~" if tbl_def else ""))
-                audit.add(blk["idx"], t, "表格重设为三线表", note="；".join(bits),
-                          rule=rule)
-            continue
-
-        if isinstance(p, Table):
-            # 公式常被排成「1 行 2 列」的伪表格：左边公式、右边编号。这种结构一改
-            # 就散（拆表会把公式对象与编号断开），所以原样保留——但必须在报告里
-            # 说明"这里没动"，否则用户看到公式没变，会以为工具漏了。
-            audit.add(blk["idx"], t, "公式（伪表格）原样保留",
-                      note="1 行表格排版的公式与编号不做改动，避免拆散公式对象与编号的对应关系",
-                      changed=False)
-            continue
-
-        if t == "figure":
-            # 图片段落必须解除固定行距：固定 18 磅的段落会把 12cm 高的内嵌图裁成一条。
-            # 末尾的正文套版会给所有剩余块设固定行距，所以这里必须提前拦下、直接跳过。
-            before_fmt = fmt_snapshot(p)
-            clear_para_formatting(p)
-            p.alignment = ALIGN["center"]
-            p.paragraph_format.line_spacing = 1.0
-            after_fmt = fmt_snapshot(p)
-            # 已经合规的图片段不出条目。确有行距差异的才叫「解除固定行距」；
-            # 只动了段前/段后距的用「图片段套版」——动作名必须与实际改动相符
-            # （FIGACT：命名不实非虚报），note 按 fmt_delta 列出实际差异
-            if before_fmt != after_fmt:
-                line_diff = (before_fmt["line"], before_fmt["rule"]) \
-                    != (after_fmt["line"], after_fmt["rule"])
-                why = "固定行距会裁切内嵌图片，" if line_diff else ""
-                audit.add(blk["idx"], t,
-                          "图片段解除固定行距" if line_diff else "图片段套版",
-                          note=why + fmt_delta(before_fmt, after_fmt, "单倍行距并居中"),
-                          rule="figures")
-            continue
-
-        if t == "references_heading":
-            # 文献表标题的写法逐刊不同（「参考文献」/「参 考 文 献」/「﹝参考文献﹞」），
-            # 必须按规则集改写；版式默认同一级标题，可用 typography.references_heading 覆盖
-            want = next((b.get("label") for b in rules["blocks"]
-                         if b["type"] == "references" and b.get("label")), None)
-            old = block_text(p)
-            if want and old.strip() != want:
-                sig = reject_sig(old)
-                if audit.blocked(blk["idx"], "文献表标题归一", sig):
-                    audit.add(blk["idx"], t, "文献表标题归一", old, old,
-                              "已驳回：保留原写法", rejected=True,
-                              rule="blocks:references/label", sig=sig)
-                elif text_locked(blk):
-                    locked_note(audit, blk, "文献表标题归一", "blocks:references/label")
-                else:
-                    replace_text(p, want)
-                    audit.add(blk["idx"], t, "文献表标题归一", old, want, "仅改标题写法，条目未动",
-                              rule="blocks:references/label", sig=sig)
-            rh = rules["typography"].get("references_heading") or {}
-            rh_size = rh.get("size_pt", lv1.get("size_pt") or size)
-            rh_cn = rh.get("font_cn", lv1.get("font_cn", cn))
-            restyle_audited(p, audit, blk["idx"], t, "文献表标题套版",
-                            f"{rh_cn} {rh_size:g}pt {ALIGN_DESC[rh.get('align', lv1.get('align', 'center'))]}",
-                            # 该刊没单列这条样式时随一级标题，依据就是一级标题
-                            "typography.references_heading" if rh else "headings.level1",
-                            tp=rh,
-                            cn=rh_cn, latin=latin, line_multiple=line_mult,
-                            size=rh_size, align=rh.get("align", lv1.get("align", "center")),
-                            line_pt=head_line_pt(lv1, rh_size, line_pt), bold=False)
-            continue
-        # 作者信息与缺失要件是用户补录后注入的块（apply_details 产出）。
-        # 这里只把"语义块"映射到规则集里的样式键，字号字体一律查表，
-        # 因此新增期刊仍然不需要改这段代码。
-        if t in SEMANTIC:
-            key, align, bold = SEMANTIC[t]
-            tp = rules["typography"].get(key) or rules["typography"]["body"]
-            sz = tp.get("size_pt", size)
-            use_latin = latin
-            if t == "english_title":
-                ten = rules["typography"].get("title_en")
-                if ten:            # 期刊若明确规定英文标题字号（如三号 Times），以它为准
-                    tp = ten
-                    sz = ten.get("size_pt", sz)
-                    align = ten.get("align", align)
-                    bold = ten.get("bold", bold)
-                    use_latin = ten.get("font_latin", latin)
-                else:              # 未声明时取标题与副标题中较小的字号，避免英文标题压过中文标题
-                    sub = rules["typography"].get("subtitle") or {}
-                    sz = min(sz, sub.get("size_pt", sz))
-            # 英文标题与英文作者单独给段前距，否则会与中文关键词贴在一起
-            before = after = None
-            if t == "english_title":
-                before, after = round(sz * 0.9), round(sz * 0.15)
-            elif t == "english_authors":
-                after = round(sz * 0.6)
-            sem_rule = ("typography.title_en" if (t == "english_title" and ten)
-                        else f"typography.{key}" if rules["typography"].get(key)
-                        else "typography.body")
-            restyle_audited(p, audit, blk["idx"], t, "补录块套版",
-                            f"{tp.get('font_cn', cn)} {sz:g}pt {ALIGN_DESC[align]}",
-                            sem_rule, tp=tp,
-                            cn=tp.get("font_cn", cn), latin=use_latin, size=sz, align=align,
-                            line_multiple=line_mult,
-                            line_pt=line_pt, bold=bold, before_pt=before, after_pt=after)
-            continue
-
-        if t in ("heading1", "heading2", "heading3", "heading4"):
-            level = blk.get("level") or int(t[-1])
-            levels = hd.get("levels") or []
-            max_level = hd.get("max_level") or len(levels)
-            if level > max_level or len(levels) < level:
-                # 该刊只排到 X 级：四级标题不硬套成标题，按正文套版并留说明。
-                # 不能静默（用户会以为工具漏了），也不能按 title 模板硬编号——
-                # 没有目标模板，编号只能原样保留。落到末尾的正文套版。
-                audit.add(blk["idx"], t, "标题层级超出本刊",
-                          note=f"该刊只排到 {max_level} 级；本段按正文套版，编号不重写",
-                          changed=False,
-                          rule="headings.max_level" if "max_level" in hd else "headings")
-            else:
-                old = block_text(p)
-                numeric = str(hd.get("numbering", "")).startswith("numeric")
-                # 剥前缀要认"稿子原来是什么编号"，不能按目标刊的体系去剥：
-                # 中文稿投英文刊时，源码是「一、」，目标是「1.」，按目标剥会剥不掉。
-                # 但目标刊自己的写法也必须认（strip_number_prefix 第三条候选）：
-                # 本工具上一轮输出的就是那个形式，不认就叠成「1.1.标题」。
-                core, _stripped = strip_number_prefix(old.strip(), level, hd)
-                core_norm = re.sub(r"\s", "", core)
-
-                if numeric:
-                    # 编号模板取自 levels：写「1」得「1 引言」（中国管理科学），
-                    # 写「1.」得「1. Introduction」（英文刊）。数字按层级依次替换。
-                    if level == 1:
-                        sec_no[1] += 1
-                        sec_no[2] = sec_no[3] = sec_no[4] = 0
-                        nums = [sec_no[1]]
-                    elif level == 2:
-                        sec_no[2] += 1
-                        sec_no[3] = sec_no[4] = 0
-                        nums = [sec_no[1], sec_no[2]]
-                    elif level == 3:
-                        sec_no[3] += 1
-                        sec_no[4] = 0
-                        nums = [sec_no[1], sec_no[2], sec_no[3]]
-                    else:
-                        sec_no[4] += 1
-                        nums = [sec_no[1], sec_no[2], sec_no[3], sec_no[4]]
-                    it = iter(nums)
-                    head = re.sub(r"\d+", lambda m: str(next(it)), levels[level - 1], count=len(nums))
-                    new = f"{head} {core}"
-                elif level == 1:
-                    if core_norm in [re.sub(r"\s", "", s) for s in hd.get("unnumbered_sections", [])]:
-                        new = hd.get("intro_title_text", core)
-                    else:
-                        sec_no[1] += 1
-                        sec_no[2] = sec_no[3] = sec_no[4] = 0   # 下级编号按一级标题重新起算
-                        new = fill_level_template(levels[0], sec_no[1]) + core
-                elif level == 2:
-                    sec_no[2] += 1
-                    sec_no[3] = sec_no[4] = 0
-                    new = fill_level_template(levels[1], sec_no[2]) + core
-                elif level == 3:
-                    sec_no[3] += 1
-                    sec_no[4] = 0
-                    new = fill_level_template(levels[2], sec_no[3]) + core
-                else:
-                    sec_no[4] += 1
-                    new = fill_level_template(levels[3], sec_no[4]) + core
-
-                if new != old:
-                    sig = reject_sig(old)
-                    if audit.blocked(blk["idx"], "标题重新编号", sig):
-                        audit.add(blk["idx"], t, "标题重新编号", old, new,
-                                  "已驳回：保留原编号", rejected=True,
-                                  rule="headings.numbering", sig=sig)
-                    elif text_locked(blk):
-                        # 标题里挂 SEQ 域（Word 自动章节号）时编号归域管，
-                        # 改字面文字会在 F9 更新时被域盖回去
-                        locked_note(audit, blk, "标题重新编号", "headings.numbering")
-                    else:
-                        replace_text(p, new)
-                        audit.add(blk["idx"], t, "标题重新编号", old, new,
-                                  "仅改编号前缀，标题文字未动",
-                                  rule="headings.numbering", sig=sig)
-                if level == 1:
-                    audit.sec = core  # 后续改动都归到这个一级标题下，审计里才能定位
-                # 二三级标题多数刊要求黑体，此前一律继承正文字体；字体与字号
-                # 由 rules.headings.levelN 声明，未声明才随正文
-                lv = lv1 if level == 1 else (hd.get(f"level{level}") or {})
-                inline = level >= 4 and bool(lv.get("inline_with_body"))
-                lv_cn = lv.get("font_cn") or cn
-                lv_size = lv.get("size_pt") or size
-                lv_al = lv.get("align") or ("center" if level == 1 else "left")
-                if inline:
-                    # 行内四级标题：按正文套版，只重写编号前缀。行距、缩进、
-                    # 加粗都跟正文走，不能把整段正文改成标题的黑体/居中。
-                    restyle_audited(p, audit, blk["idx"], t, "标题套版",
-                                    f"{cn} {size:g}pt，{ALIGN_DESC[lv_al]}"
-                                    "（行内四级，按正文套版）",
-                                    f"headings.level{level}~",
-                                    tp=lv,
-                                    cn=cn,
-                                    latin=latin, size=size,
-                                    align=lv_al,
-                                    line_pt=line_pt,
-                                    line_multiple=line_mult,
-                                    indent=indent,
-                                    bold=False,
-                                    drop_numbering=True)
-                else:
-                    restyle_audited(p, audit, blk["idx"], t, "标题套版",
-                                    f"{lv_cn} {lv_size:g}pt，{ALIGN_DESC[lv_al]}",
-                                    # level1 是必填键；二至四级未声明的刊随正文约定，标可缺省
-                                    "headings.level1" if level == 1 else f"headings.level{level}~",
-                                    tp=lv,
-                                    cn=lv_cn,
-                                    latin=latin, size=lv_size,
-                                    align=lv_al,
-                                    line_pt=head_line_pt(lv, lv_size, line_pt),
-                                    line_multiple=line_mult,
-                                    indent=lv.get("indent_chars") if level > 1 else None,
-                                    bold=lv.get("bold", False),
-                                    drop_numbering=True)   # 编号已重写为字面文字，自动编号必须摘掉
-                continue
-
-        if t == "title":
-            # parse_docx 不会产出 title 块（标题一律走 front_matter 分支），
-            # 此分支是给外部直接构造 IR 时的防御，当前主流程不可达。
-            tp_t = rules["typography"]["title"]
-            t_def = [k for k, f in (("title_size_pt", "size_pt"),
-                                    ("title_font_cn", "font_cn")) if f not in tp_t]
-            t_def.append("title_line_mult")      # 标题行距折算恒为代码约定
-            sz = tp_t.get("size_pt", DEFAULTS["title_size_pt"][0])
-            restyle_audited(p, audit, blk["idx"], t, "文章标题套版",
-                            f"{sz:g}pt，行距 {round(sz * DEFAULTS['title_line_mult'][0])}pt"
-                            + presumed(t_def),
-                            "typography.title" + ("~" if t_def else ""), tp=tp_t,
-                            cn=tp_t.get("font_cn", DEFAULTS["title_font_cn"][0]), latin=latin,
-                            size=sz, align="center",
-                            line_pt=round(sz * DEFAULTS["title_line_mult"][0]), bold=False,
-                            before_pt=round(sz * 0.2), after_pt=round(sz * 0.25),
-                            letter_spacing=tp_t.get("letter_spacing_pt"))
-            continue
-
-        if t in ("abstract", "keywords"):
-            # 段首手工缩进空白先删（N-01 段首＋N-08）：不删的话，段首空格会和
-            # 下面的首行缩进设置叠成双重缩进，标签归一的正则也认不出段首的标签
-            strip_leading_indent_audited(p, audit, blk["idx"], t, indent)
-            # 摘要：字符归一连同标签一起做（N-05 先跑，N-06 才认得出全角数字
-            # 两侧的空格）。标签条目的 before 取归一前的原文、after 取本块最终
-            # 文字，报告里的快照才与源稿/成品逐字对得上。
-            source_before = block_text(p)
-            if t == "abstract":
-                normalize_body_chars_audited(p, blk, audit)
-            want = next((b.get("label") for b in rules["blocks"]
-                         if b["type"] == t and b.get("lang") == "zh" and b.get("label")), None)
-            old = block_text(p)
-            audit_before = source_before if t == "abstract" else old
-            if want:
-                m = re.match(r"^(内容摘要|内容提要|摘\s*要|提\s*要|关\s*键\s*词)\s*[:：]", old)
-                if m and not old.startswith(want):
-                    new = want + old[m.end():]
-                    sig = reject_sig(old)
-                    if audit.blocked(blk["idx"], "标签归一", sig):
-                        audit.add(blk["idx"], t, "标签归一", audit_before, block_text(p),
-                                  "已驳回：保留原标签", rejected=True,
-                                  rule=f"blocks:{t}/zh/label", sig=sig)
-                    else:
-                        # 只换前缀，不整段重写：标签的加粗不该传染给整段摘要
-                        replace_prefix(p, m.end(), want)
-                        audit.add(blk["idx"], t, "标签归一", audit_before, block_text(p),
-                                  "仅改标签前缀，正文文字未动",
-                                  rule=f"blocks:{t}/zh/label", sig=sig)
-            # 关键词分隔符归一：各刊要求「；」「，」或空格，稿件里常是混的
-            sep = next((b.get("separator") for b in rules["blocks"]
-                        if b["type"] == "keywords" and b.get("lang") == "zh"), None)
-            if t == "keywords" and sep and want and block_text(p).startswith(want):
-                before_kw = block_text(p)
-                items = split_keywords(before_kw[len(want):], sep)
-                new_kw = want + sep.join(items)
-                if new_kw != before_kw and len(items) >= 2:
-                    sig = reject_sig(before_kw)
-                    if audit.blocked(blk["idx"], "关键词分隔符归一", sig):
-                        audit.add(blk["idx"], t, "关键词分隔符归一", before_kw, new_kw,
-                                  "已驳回：保留原分隔符", rejected=True,
-                                  rule="blocks:keywords/zh/separator", sig=sig)
-                    else:
-                        # 同理：只重写标签之后的正文，标签本身的加粗不能扩散
-                        replace_after(p, len(want), sep.join(items))
-                        # after 重读段落实际文字（与文献编号路径同法）：
-                        # 审计记的必须是落盘结果，不是替换前的期望值
-                        audit.add(blk["idx"], t, "关键词分隔符归一", before_kw, block_text(p),
-                                  f"改为「{sep}」，共 {len(items)} 个关键词，词条文字未动",
-                                  rule="blocks:keywords/zh/separator", sig=sig)
-            # 关键词的字符归一放在标签/分隔符之后：不会把分隔符用的双空格
-            # 先压成一个（N-02/N-06 对关键词块直接跳过，这里只跑标点与 N-05）。
-            if t == "keywords":
-                normalize_body_chars_audited(p, blk, audit)
-            # 摘要与关键词常各自定字体（统计研究：提要宋体、关键词黑体），必须分别取
-            key = ("abstract_en" if t == "abstract" else "keywords_en") if blk.get("lang") == "en" \
-                else ("abstract" if t == "abstract" else "keywords")
-            absp = rules["typography"].get(key) or rules["typography"].get("abstract") or {}
-            abs_own_line = (absp.get("line_spacing") or {}).get("value_pt") \
-                or (absp.get("line_spacing") or {}).get("equivalent_exact_pt")
-            abs_ls = abs_own_line or line_pt
-            abs_rule_mode = ((absp.get("line_spacing") or {}).get("mode") == "at_least"
-                             )
-            abs_rule = (f"typography.{key}" if rules["typography"].get(key)
-                        else "typography.abstract" if rules["typography"].get("abstract")
-                        else "typography.body")
-            if not abs_own_line and line_def:
-                abs_rule += "~"                  # 行距落到了正文缺省值上（F30）
-            abs_line = (f"行距 {abs_ls:g}pt" + (presumed(line_def) if not abs_own_line else "")
-                        if abs_ls else line_desc)
-            abs_target = (f"{absp.get('font_cn', cn)} {absp.get('size_pt', size):g}pt，"
-                          + abs_line)
-            restyle_audited(p, audit, blk["idx"], t,
-                            "摘要套版" if t == "abstract" else "关键词套版",
-                            abs_target, abs_rule, tp=absp,
-                            cn=absp.get("font_cn", cn), latin=latin, line_multiple=line_mult,
-                            size=absp.get("size_pt", size), align="both", line_pt=abs_ls,
-                            line_rule="at_least" if abs_rule_mode else "exact",
-                            indent=indent)
-            continue
-
-        if t == "author_note":
-            # 文末作者简介：标签一段、每人一段，字体字号单独声明
-            an = rules["typography"].get("author_note") or {}
-            an_own_line = (an.get("line_spacing") or {}).get("value_pt")
-            an_def = [] if an_own_line else ["author_note_line_mult"]
-            sz = an.get("size_pt", size)
-            an_ls = an_own_line or round(sz * DEFAULTS["author_note_line_mult"][0], 1)
-            lab = (next((b.get("label") for b in rules["blocks"]
-                         if b["type"] == "author_note"), "") or "作者简介").strip()
-            an_rule = ("typography.author_note" if an else "typography.body") \
-                + ("~" if an_def else "")
-            if p.text.strip() == lab:
-                restyle_audited(p, audit, blk["idx"], t, "作者简介套版",
-                                f"{an.get('label_font_cn', DEFAULTS['author_note_label_font_cn'][0])}"
-                                f" {sz:g}pt" + presumed(an_def),
-                                an_rule, tp=an,
-                                cn=an.get("label_font_cn",
-                                          DEFAULTS["author_note_label_font_cn"][0]),
-                                latin=latin, size=sz,
-                                align=an.get("heading_align", "left"), line_pt=an_ls,
-                                indent=an.get("heading_indent_chars") or indent)
-            else:
-                restyle_audited(p, audit, blk["idx"], t, "作者简介套版",
-                                f"{an.get('font_cn', cn)} {sz:g}pt" + presumed(an_def),
-                                an_rule, tp=an,
-                                cn=an.get("font_cn", cn), latin=latin, size=sz,
-                                align="both", line_pt=an_ls, indent=indent)
-            continue
-
-        if t in ("reference_item",):
-            rl = rules["citation"].get("reference_list", {})
-            hang = rl.get("hanging_indent_chars")
-
-            # 编号前缀按目标刊改写法（[1] / 〔1〕 / 1．）。只动前缀——条目正文里的
-            # 作者、年份、标点一律不动，那属于改写内容，不归这个产品管。
-            old_prefix, num = ref_number_prefix(block_text(p))
-            if old_prefix is not None:
-                new_prefix = format_ref_number(rl.get("number_format"), num,
-                                               rl.get("space_after_number"))
-                # 比较时忽略尾随空白：前缀区含空白是为了「整段替换」不叠空格，
-                # 但该刊声明 space_after=None 时新前缀本就不带空白——`[1] ` 与
-                # `[1]` 是同一个编号，不能因为差一个空格就反复重写、每跑一次
-                # 吃掉一个空格
-                if new_prefix and new_prefix.rstrip() != old_prefix.rstrip():
-                    before_txt = block_text(p)
-                    sig = reject_sig(before_txt)
-                    if audit.blocked(blk["idx"], "文献条目编号归一", sig):
-                        audit.add(blk["idx"], t, "文献条目编号归一", before_txt, before_txt,
-                                  "已驳回：保留原编号写法", rejected=True,
-                                  rule="citation.reference_list.number_format", sig=sig)
-                    elif text_locked(blk):
-                        # EndNote 文献表是一整个 EN.REFLIST 域：条目编号是该域的
-                        # 显示结果，改了前缀，用户 F9 更新就整表回滚
-                        locked_note(audit, blk, "文献条目编号归一",
-                                    "citation.reference_list.number_format")
-                    else:
-                        replace_prefix(p, len(old_prefix), new_prefix)
-                        audit.add(blk["idx"], t, "文献条目编号归一", before_txt, block_text(p),
-                                  f"编号写法改为 {new_prefix.strip()}，条目内容未动",
-                                  rule="citation.reference_list.number_format", sig=sig)
-
-            ref_tp = rules["typography"].get("references") or {}
-            r_size = ref_tp.get("size_pt", size)
-            # 参考文献行距逐刊不同（经济研究 14.2、统计研究 12.3），不能沿用正文行距
-            ref_ls = ref_tp.get("line_spacing") or {}
-            ref_own_line = ref_ls.get("value_pt") or ref_ls.get("equivalent_exact_pt")
-            ref_line = ref_own_line or line_pt
-            before_fmt = fmt_snapshot(p)
-            restyle(p, cn=ref_tp.get("font_cn", cn), latin=latin, size=r_size, line_multiple=line_mult,
-                    align="both", line_pt=ref_line, indent=None, bold=False)
-            if ref_tp.get("line_single"):
-                # 规范要求「单倍行距」时不能沿用正文的固定行距，否则六号字会被撑开
-                p.paragraph_format.line_spacing = 1.0
-            if hang:
-                set_hanging(p, hang)
-            elif rl.get("indent_chars"):
-                # 部分期刊要求首行缩进而非悬挂缩进
-                set_chars_indent(p, rl["indent_chars"])
-            after_fmt = fmt_snapshot(p)
-            # 缩进有自己的规则集字段，单独一条；ind 已经是目标值时不再报
-            # （重跑合规稿不再重出这批条目）
-            ind_dedicated = False
-            if before_fmt["ind"] != after_fmt["ind"]:
-                if hang:
-                    audit.add(blk["idx"], t, "参考文献悬挂缩进", after=f"{hang:g} 字符",
-                              rule="citation.reference_list.hanging_indent_chars")
-                    ind_dedicated = True
-                elif rl.get("indent_chars"):
-                    audit.add(blk["idx"], t, "参考文献缩进",
-                              after=f"{rl['indent_chars']:g} 字符",
-                              rule="citation.reference_list.indent_chars")
-                    ind_dedicated = True
-            if ind_dedicated:
-                before_fmt["ind"] = after_fmt["ind"]   # 缩进已单列，套版对比不再计
-            if before_fmt != after_fmt:
-                if ref_tp.get("line_single"):
-                    ref_desc = "单倍行距"
-                elif ref_line:
-                    ref_desc = (f"行距 {ref_line:g}pt"
-                                + (presumed(line_def) if not ref_own_line else ""))
-                else:
-                    ref_desc = line_desc
-                ref_rule = ("typography.references" if ref_tp else "typography.body") \
-                    + ("~" if (not ref_own_line and line_def) else "")
-                audit.add(blk["idx"], t, "参考文献条目套版",
-                          note=fmt_delta(before_fmt, after_fmt,
-                                         f"{ref_tp.get('font_cn', cn)} {r_size:g}pt，{ref_desc}"),
-                          rule=ref_rule)
-            continue
-
-        if t in ("table_caption", "figure_caption"):
-            figure_no += t == "figure_caption"
-            size_cap = rules["tables"].get("caption_size_pt", size)
-            cap_font_def = "caption_font_cn" not in rules["tables"]
-            font_cap = rules["tables"].get("caption_font_cn", DEFAULTS["caption_font_cn"][0])
-            # 「表1」与标题之间的间隔由规则集给出（一字空/半字空…），不再写死两空格
-            gap_kind = (rules["tables"].get("caption_gap")
-                        or (rules.get("figures") or {}).get("caption_gap")
-                        or DEFAULTS["caption_gap"][0])
-            pad = CAPTION_GAP.get(gap_kind, "  ")
-            gap_rule = ("tables.caption_gap" if "caption_gap" in rules["tables"]
-                        else "figures.caption_gap" if "caption_gap" in (rules.get("figures") or {})
-                        else "tables.caption_gap~")
-            # 稿件里的表题常用制表符把「表1」和标题撑开，需按目标刊体例归一
-            m = re.match(r"^(表|图)\s*(\d+)\s*(.*)$", block_text(p).strip())
-            if m:
-                old_cap = block_text(p)
-                new_cap = f"{m.group(1)}{m.group(2)}{pad}{m.group(3)}".rstrip()
-                if new_cap != old_cap:
-                    sig = reject_sig(old_cap)
-                    if audit.blocked(blk["idx"], "题注归一", sig):
-                        audit.add(blk["idx"], t, "题注归一", old_cap, new_cap,
-                                  "已驳回：保留原题注", rejected=True, rule=gap_rule, sig=sig)
-                    elif text_locked(blk):
-                        # 「表1」的 1 常是 SEQ 域：改字面间隔，F9 更新后域只重出
-                        # 数字，间隔照样丢，还可能把域结果变成死文本
-                        locked_note(audit, blk, "题注归一", gap_rule)
-                    else:
-                        replace_text(p, new_cap)
-                        audit.add(blk["idx"], t, "题注归一", old_cap, new_cap,
-                                  f"编号与标题间隔改为「{gap_kind}」，题注文字未动",
-                                  rule=gap_rule, sig=sig)
-            cap_def = ((["caption_font_cn"] if cap_font_def else [])
-                       + (["body_line_pt"] if line_def else []))
-            cap_rule = ("tables.caption_size_pt" if "caption_size_pt" in rules["tables"]
-                        else "tables.caption_size_pt~")
-            if cap_def:
-                cap_rule = "tables.caption_size_pt~"   # 用到缺省值的条目标可缺省（F30）
-            restyle_audited(p, audit, blk["idx"], t, "题注套版",
-                            f"{font_cap} {size_cap:g}pt 居中" + presumed(cap_def),
-                            cap_rule,
-                            cn=font_cap, latin=latin, size=size_cap, align="center",
-                            line_multiple=line_mult, line_pt=line_pt, bold=False)
-            continue
-
-        if t == "table_note":
-            _nl = rules["tables"].get("note_layers") or [{}]
-            note_def = ["note_size_pt"] if (not _nl[0] or "size_pt" not in _nl[0]) else []
-            note_sz = _nl[0].get("size_pt", DEFAULTS["note_size_pt"][0])
-            restyle_audited(p, audit, blk["idx"], t, "表注套版",
-                            f"{cn} {note_sz:g}pt 左对齐" + presumed(note_def),
-                            "tables.note_layers"
-                            + ("~" if (note_def or not rules["tables"].get("note_layers"))
-                               else ""),
-                            tp=_nl[0],
-                            cn=cn, latin=latin, size=note_sz, align="left", line_pt=line_pt,
-                            line_multiple=line_mult)
-            continue
-
-        # 独立公式段落：行距用「最小值」，不能用「固定值」。固定值会把分式、
-        # 积分、上下标这类向上向下伸展的公式裁掉——和图片被裁是同一类事故。
-        # 对齐方式保持原样，不强制居中：短段落里含行内公式时，解析器也会判为
-        # equation，强行居中会把普通正文段落挪位置。
-        if t == "equation":
-            before_fmt = fmt_snapshot(p)
-            restyle(p, cn=cn, latin=latin, size=size, align=None, line_pt=line_pt, line_multiple=line_mult,
-                    line_rule="at_least")
-            after_fmt = fmt_snapshot(p)
-            # 已经是「最小值」行距的公式段不再报
-            if before_fmt != after_fmt:
-                tgt = ("行距随正文倍数设置" if line_mult
-                       else f"行距最小值 {line_pt:g}pt" + presumed(line_def))
-                audit.add(blk["idx"], t, "公式段行距",
-                          note=fmt_delta(before_fmt, after_fmt, tgt)
-                          + "：固定值会裁掉分式与上下标",
-                          rule="typography.body" + ("~" if line_def else ""))
-            continue
-
-        # 正文、公式、伪表格、英文区等一律按正文字体处理。
-        # 套版本身属 A 档（不动文字），但仍是「改动」，必须进报告——
-        # 否则报告只记标签、编号这些小事，最显眼的正文重排反倒没有记录。
-        if t == "body":
-            # 段首手工缩进空白删除（N-01 段首＋N-08）：不删就会与下面的首行
-            # 缩进设置叠成双重缩进
-            strip_leading_indent_audited(p, audit, blk["idx"], t, indent)
-            # 段尾空白（N-01 段尾）与全角字母数字（N-05）同属字符级白名单，
-            # 逐条进审计、可驳回；含域段落跳过（域结果文字归域所有）
-            normalize_body_chars_audited(p, blk, audit)
-        before_fmt = fmt_snapshot(p)
-        restyle(p, cn=cn, latin=latin, size=size, align="both", line_pt=line_pt, indent=indent,
-                line_multiple=line_mult, line_rule=line_rule)
-        after_fmt = fmt_snapshot(p)
-        if before_fmt != after_fmt:
-            audit.add(blk["idx"], t, "正文套版",
-                      note=fmt_delta(before_fmt, after_fmt,
-                                     f"{cn} {size:g}pt，{line_desc}"),
-                      rule="typography.body" + ("~" if line_def else ""))
+        _render_block(ctx, audit, blk, el)
 
     reorder_notes(elems, ir, rules, audit)
-
-    # 引用体系转换放在最后：前面已经把编号归一成 [1] 形式，这里才好定位
     if a.citation:
         apply_citation(doc, elems, ir, rules, audit)
 
-    out = Path(a.out)
-
-    fn_count, fn_desc, fn_external = style_footnotes(doc, rules)
-    # 脚注编号格式与重编号范围（DESIGN §12.1）：真脚注对象才改，尾注不搬
-    align_footnote_numbering(doc, rules, audit)
-    if fn_count:
-        audit.add(-2, "footnote", "脚注正文套版",
-                  note=f"{fn_count} 条脚注改为 {fn_desc}",
-                  rule="typography.footnote")
-    if fn_external:
-        # 外部脚注关系没有可解析部件，套版与体检都够不着（EXTFOOT）：
-        # 跳过了多少条必须进审计文件——下游只读 *.audit.json，看不到 stdout
-        # 汇总（EXTFOOTAUD），不能让「这里没处理」只留在屏幕上
-        audit.add(-2, "footnote", "外部脚注关系未处理",
-                  note=f"{fn_external} 条外部脚注关系未处理（TargetMode=External"
-                       f" 的外部超链接式脚注没有可解析部件，套版与体检都够不着，"
-                       f"已原样保留）",
-                  changed=False)
-
-    doc.save(str(out))
-    # 正文里的作者信息归 anonymize.py 管；这里清掉 Word 看不见的文档属性：
-    # 作者、最后修改者、公司，以及 WPS 写进 custom.xml 的账号标识。
-    sanitize_docx(out)
-
-    audit_path = out.with_suffix(".audit.json")
-    # 推定项的区块归属（F16NOISE）：assumptions 保持原数组（逐条完整落盘，
-    # 展示分层不许删披露），另存一份「条目 → 区块」映射，审计页据此分组折叠。
-    # 键是 assumption 全文；规则集没带 extraction 留痕时映射全落「其他推定」。
-    audit_path.write_text(json.dumps({"source": ir["source"], "target": rules["journal"]["name_zh"],
-                                      "items": audit.items,
-                                      "assumptions": rules.get("assumptions") or [],
-                                      "assumption_sections": assume_groups.section_map(
-                                          rules.get("assumptions"),
-                                          (rules.get("verification") or {}).get("extraction")),
-                                      "rejected": sorted(rejects),
-                                      # 覆盖率：核对过多少块、改动落在多少块上。
-                                      # 两个数一起给，「没改的块是看过还是漏了」
-                                      # 才有答案（见 render_audit 的统计条）。
-                                      # 负数 idx 是页面/脚注/引用这类非块条目，
-                                      # 数进来会让改动块数超过核对块数。
-                                      "checked_blocks": audit.blocks_seen,
-                                      "changed_blocks": len({it["idx"] for it in audit.items
-                                                             if it.get("changed", True)
-                                                             and not it.get("rejected")
-                                                             and not str(it["idx"]).startswith("-")}),
-                                      # 域统计：报告要能说清「这段文字由谁掌管」
-                                      "fields": ir.get("fields") or {}},
-                                     ensure_ascii=False, indent=2),
-                          encoding="utf-8")
-
-    print(f"已生成: {out}")
-    print(f"审计条目: {len(audit.items)} 条 → {audit_path.name}")
-    if rejects:
-        print(f"已驳回: {len(rejects)} 条改动（保留原文）")
-    kinds = {}
-    for it in audit.items:
-        kinds[it["action"]] = kinds.get(it["action"], 0) + 1
-    for k, v in sorted(kinds.items(), key=lambda x: -x[1]):
-        print(f"   {v:4d}  {k}")
-    if ir.get("unsupported_content_blocks"):
-        # 解析时记数进 IR 的仍未处理的内容控件结构（F24/SDTNEST）：渲染汇总
-        # 必须报出来，不能让「这里没处理」变成静默的
-        print(f"未处理内容块: {ir['unsupported_content_blocks']} 个"
-              f"（内容控件里未识别的块级节点、取空或嵌套超过 "
-              f"{SDT_MAX_DEPTH} 层的内容控件，已原样保留）")
-    if fn_external:
-        # 外部脚注关系没有可解析部件，套版与体检都够不着（EXTFOOT）：
-        # 跳过了多少条必须说明，不能静默
-        print(f"{fn_external} 条外部脚注关系未处理"
-              f"（外部超链接式脚注没有可解析部件，已原样保留）")
+    _finalize_and_write_outputs(doc, ir, rules, audit, rejects, Path(a.out))
 
 
 if __name__ == "__main__":

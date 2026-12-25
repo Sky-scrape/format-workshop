@@ -29,6 +29,19 @@
 {% endblock %}
 {% block body %}
 <div class="rules-shell">
+  <div class="subtabs" aria-label="期刊库视图切换">
+    <a class="subtab" href="/query">格式查询与对比</a>
+    <a class="subtab on" href="/journals">全部期刊规则</a>
+    <a class="subtab" href="/triage-matrix">多刊预体检</a>
+    <div class="subtabs-right">
+      <form method="post" action="/journals/import" enctype="multipart/form-data" id="importForm" style="display:inline-flex;align-items:center;gap:6px">
+        <input type="file" name="file" id="importFile" accept=".json" hidden>
+        <button class="btn btn-light btn-sm" type="button" id="importBtn">导入规则包 (.json)</button>
+      </form>
+      <a class="btn btn-sm" href="/journals/new">+ 从稿约新建</a>
+    </div>
+  </div>
+  {% if import_error %}<div class="flash bad">{{ import_error }}</div>{% endif %}
   <div class="rules-head">
     <div>
       <h1>期刊规则库</h1>
@@ -37,14 +50,28 @@
     <div class="legend">
       <span><i style="background:#176b57"></i>已核验</span>
       <span><i style="background:#8a6626"></i>部分核验</span>
-      <span>共 {{ journals|length }} 本</span>
-      <a class="btn" href="/journals/new" style="min-height:34px;padding:7px 14px;font-size:var(--fs-aux)">+ 从稿约新建</a>
+      <span id="rulesCount">共 {{ journals|length }} 本</span>
     </div>
   </div>
+  {% if journals %}
+  <div class="journal-tools" style="padding:0 0 16px;flex-wrap:wrap">
+    <div class="search" style="max-width:340px">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input type="search" id="jSearch" placeholder="搜中文刊名、英文名或代号…">
+    </div>
+    <button type="button" class="filter-btn on" data-jfilter-lang="all">全部</button>
+    <button type="button" class="filter-btn" data-jfilter-lang="zh">中文刊</button>
+    <button type="button" class="filter-btn" data-jfilter-lang="en">英文刊</button>
+    <span class="filter-sep"></span>
+    <button type="button" class="filter-btn on" data-jfilter-cite="all">全部引用制</button>
+    <button type="button" class="filter-btn" data-jfilter-cite="author-year">作者-年份</button>
+    <button type="button" class="filter-btn" data-jfilter-cite="numbered">顺序编码</button>
+  </div>
+  {% endif %}
   {% if drafts %}
   <div class="rcard" style="margin-bottom:14px;border-style:dashed">
     <div class="rcard-top"><div><h2 style="font-size:var(--fs-title)">未发布的草稿</h2>
-      <div class="en">抽取完成但还没核对发布，不会出现在转换的期刊列表里</div></div></div>
+      <div class="en">抽取或导入完成但还没核对发布，不会出现在转换的期刊列表里</div></div></div>
     {% for d in drafts %}
     <div style="display:flex;align-items:center;gap:12px;font-size:var(--fs-body);padding:7px 0;border-top:1px solid var(--line2)">
       <a href="/journals/draft/{{ d.id }}" style="color:var(--accent)">{{ d.name }}</a>
@@ -55,9 +82,9 @@
   </div>
   {% endif %}
   {% if journals %}
-  <div class="rules-grid">
+  <div class="rules-grid" id="rulesGrid">
     {% for j in journals %}
-    <article class="rcard">
+    <article class="rcard" data-lang="{{ 'en' if j.lang == 'en' else 'zh' }}" data-cite="{{ 'numbered' if '编码' in (j.cite or '') else 'author-year' }}" data-search="{{ (j.id ~ ' ' ~ j.name ~ ' ' ~ (j.en or ''))|lower }}">
       <div class="rcard-top">
         <div><h2>{{ j.name }}</h2><div class="en">{{ j.en }}</div></div>
         <div class="tags">
@@ -76,12 +103,63 @@
         <a class="btn" href="/workspace?journal={{ j.id }}">用这本刊转换</a>
         <a class="ghost" href="/query?journals={{ j.id }}">格式查询 ↗</a>
         {% if j.spec %}<a class="ghost" href="/journal/{{ j.id }}/spec" target="_blank" rel="noopener">格式规格 ↗</a>{% endif %}
+        <a class="ghost" href="/journal/{{ j.id }}/export" title="导出规则包 JSON" style="margin-left:auto">导出规则</a>
       </div>
     </article>
     {% endfor %}
   </div>
+  <div class="rules-empty" id="rulesEmpty" hidden>没有符合筛选条件的期刊。</div>
   {% else %}
   <div class="rules-empty">还没有可用的规则集。把 rules/journal/{id}.json 放进去后刷新即可。</div>
   {% endif %}
 </div>
+{% endblock %}
+{% block script %}
+<script>
+(function(){
+  var importBtn = document.getElementById('importBtn');
+  var importFile = document.getElementById('importFile');
+  var importForm = document.getElementById('importForm');
+  if (importBtn && importFile) {
+    importBtn.addEventListener('click', function(){ importFile.click(); });
+    importFile.addEventListener('change', function(){
+      if (importFile.files && importFile.files.length) importForm.submit();
+    });
+  }
+  var grid = document.getElementById('rulesGrid');
+  if (!grid) return;
+  var search = document.getElementById('jSearch');
+  var empty = document.getElementById('rulesEmpty');
+  var countEl = document.getElementById('rulesCount');
+  var lang = 'all', cite = 'all';
+  function applyFilter(){
+    var q = (search.value || '').trim().toLowerCase();
+    var shown = 0;
+    grid.querySelectorAll('.rcard').forEach(function(c){
+      var ok = (lang === 'all' || c.dataset.lang === lang)
+            && (cite === 'all' || c.dataset.cite === cite)
+            && (!q || (c.dataset.search || '').indexOf(q) !== -1);
+      c.hidden = !ok;
+      if (ok) shown++;
+    });
+    empty.hidden = shown > 0;
+    countEl.textContent = '显示 ' + shown + ' / {{ journals|length }} 本';
+  }
+  search.addEventListener('input', applyFilter);
+  document.querySelectorAll('[data-jfilter-lang]').forEach(function(b){
+    b.addEventListener('click', function(){
+      lang = b.dataset.jfilterLang;
+      document.querySelectorAll('[data-jfilter-lang]').forEach(function(x){ x.classList.toggle('on', x === b); });
+      applyFilter();
+    });
+  });
+  document.querySelectorAll('[data-jfilter-cite]').forEach(function(b){
+    b.addEventListener('click', function(){
+      cite = b.dataset.jfilterCite;
+      document.querySelectorAll('[data-jfilter-cite]').forEach(function(x){ x.classList.toggle('on', x === b); });
+      applyFilter();
+    });
+  });
+})();
+</script>
 {% endblock %}

@@ -10,9 +10,8 @@
        各渲染 tjyj/cjyj 的版式签名零漂移已在本批会话实测（notes 留档），
        这里把「死键无效果」钉成永久守卫；audit_rulesets 对未知 headings.*
        键与非枚举 footnotes_scope 出 warning。
-- F61  体检报告文末「2026-11-03 勘误」逐条对齐（cdxb 已闭合、jmsc 仅图注层
-       待补且 [] 是合法编码、213/464 为补录前口径），且勘误依据的数据事实
-       仍成立。
+- F61  规则集数据事实：jmsc 表注层有记录、图注层为空（`[]` 是合法编码），
+       字号出处无 unknown 且 inferred 桶为 52。
 - F62  schema 结构图 verification 移到顶层；placement 枚举补三值并配含义。
 - F63  覆盖面计数跨文档一致：会计单列（1 本）、管理学 6 本，桶合计以实际清单为准。
 - F64  needs.md 同步 31 本：第七/八/九批入库记录与中文 24 / 英文 7 口径都在。
@@ -38,7 +37,6 @@ SCHEMA_MD = ROOT / "rules" / "journal-schema.md"
 COVERAGE_MD = ROOT / "rules" / "coverage.md"
 GAPS_MD = ROOT / "rules" / "gaps.md"
 NEEDS_MD = ROOT / "rules" / "needs.md"
-AUDIT_MD = ROOT / "rules" / "audit-2026-11-01.md"
 README_MD = ROOT / "README.md"
 
 # 本文件钉的是「台账 ↔ 全库磁盘状态」的一致性：coverage/gaps/needs 描述完整
@@ -179,23 +177,11 @@ def test_f60_audit_silent_on_migrated_scope():
 
 # ---------------------------------------------------------------- F61
 
-def test_f61_erratum_section_present_and_aligned():
-    t = read(AUDIT_MD)
-    assert "## 七、2026-11-03 勘误" in t, "勘误小节缺失"
-    tail = t[t.index("## 七、2026-11-03 勘误"):]
-    # cdxb：三处旧文案对齐到第三节 7 的闭合状态
-    assert "cdxb" in tail and "partial → verified" in tail and "第三节 7" in tail
-    # jmsc：仅图注层待补，[] 是合法编码
-    assert "figures.note_layers" in tail and "`[]`" in tail and "图注层" in tail
-    # 213/464 是补录前口径，以 107/469 为准
-    assert "213/464" in tail and "107/469" in tail and "旧口径" in tail
-
-
 def test_f61_erratum_facts_hold_in_data():
-    """勘误写下的数据事实必须仍然成立，否则勘误自己成了新的脱节。"""
+    """以下数据事实必须成立：jmsc 表注层有记录、图注层为空；字号出处无 unknown、inferred 桶为 52。"""
     jmsc = json.loads(read(RULES / "jmsc.json"))
-    assert jmsc["tables"]["note_layers"], "勘误依据：jmsc 表注层应有记录"
-    assert jmsc["figures"]["note_layers"] == [], "勘误依据：jmsc 应仅图注层为空"
+    assert jmsc["tables"]["note_layers"], "数据事实：jmsc 表注层应有记录"
+    assert jmsc["figures"]["note_layers"] == [], "数据事实：jmsc 应仅图注层为空"
 
     sys.path.insert(0, str(TOOLS))
     import audit_rulesets as ar
@@ -206,7 +192,7 @@ def test_f61_erratum_facts_hold_in_data():
     assert unknown == 0, f"字号出处缺登记 {unknown} 项（共 {total} 个字号字段）"
     # 推定类单独成桶：纯推定项有出处，但必须与官方/实测区分开、可追踪复核
     assert sum(r["provenance"]["inferred"] for r in rows) == 52, \
-        "inferred 桶漂移——勘误第 4 条的推定计数要跟着对齐"
+        "inferred 桶漂移——该计数应保持 52"
 
 
 # ---------------------------------------------------------------- F62

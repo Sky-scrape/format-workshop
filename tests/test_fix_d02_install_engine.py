@@ -76,10 +76,11 @@ def _poll(fn, timeout=3.0):
     return False
 
 
-def test_install_is_idempotent_for_queued_retries(monkeypatch):
+def test_install_is_idempotent_for_queued_retries(tmp_path, monkeypatch):
     """UI 线程繁忙时排队的重复 install() 不许再装一遍（双处理器根因）。"""
     _fake_net(monkeypatch)
     monkeypatch.setattr(desktop, "_ENGINE_INSTALLED", set())
+    monkeypatch.setattr(desktop, "ROOT", tmp_path)
     core = _Core()
     win = _window(core, defer=True)               # Invoke 只排队，不执行
 

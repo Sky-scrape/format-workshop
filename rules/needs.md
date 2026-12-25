@@ -51,7 +51,7 @@
 
 | 期刊 | 我试过的入口 | 结果 | 你给什么 |
 |---|---|---|---|
-| **经济学动态** | `jjxdt.ajcass.com`（社科院经济所平台） | 单页应用，接口只返回文章列表，取不到"投稿须知"正文 | 投稿须知的**页面链接**（你在浏览器里能打开的那个地址），或另存为 PDF |
+| ~~经济学动态~~ | **已完成（2026-12-02）**：用户提供《刊发文章体例（2026）》与 24 页《稿件模板》，结构、层级与版式互证，已入第 32 本 | — | 已覆盖 |
 | ~~中国农村经济~~ | **已完成（2026-11-15）**：官网 AJCASS 平台 `zgncjj.ajcass.com` 可直连，公开《体例规范》11 页模板 + 3 篇不同年份 PDF，已入第 31 本 | — | 已覆盖 |
 | **财政研究** | `czyj.ajcass.com`、`www.crifs.org.cn` | 域名不解析 / 连接被拒 | 同上 |
 | **审计研究** | `sjyj.audit.gov.cn`、`sjyj.ajcass.com` | 连接失败 | 同上 |
@@ -64,8 +64,8 @@
 | 期刊 | 出版社 | 卡在哪 | 你给什么 |
 |---|---|---|---|
 | China Economic Journal | Taylor & Francis | 作者指南需登录才展开全文 | 登录后另存为 PDF，或把指南正文复制粘贴给我 |
-| Nankai Business Review International | Emerald | 同上；另需新增哈佛体例的引用格式化器 | 同上 |
-| Journal of Asian Business and Economic Studies | Emerald | 同上 | 同上 |
+| Nankai Business Review International | Emerald | 同上；哈佛体例引用格式化器已于 2026-11-15 落地 | 同上 |
+| Journal of Asian Business and Economic Studies | Emerald | 同上；哈佛体例引用格式化器已落地 | 同上 |
 | ~~Economic Systems~~ | Elsevier | **已收（2026-11-04，第 27 本）**：指南全文经检索通道取得，Highlights/摘要词数/JEL 三节原文未取到，状态 partial | —（若能登 ScienceDirect 另存指南全文 PDF，可把这三节补齐升 verified 口径） |
 
 ### D 组：想扩到别的刊

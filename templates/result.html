@@ -16,7 +16,13 @@
   </section>
 
   <section class="panel download-panel">
-    <h2>获取交付文件</h2><p>成品与报告同源生成，报告记录与实际改动一一对应{% if meta.created %}<i class="sep"></i>生成于 {{ meta.created }}{% endif %}</p>
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+      <div><h2>获取交付文件</h2><p style="margin:2px 0 0">成品与报告同源生成，报告记录与实际改动一一对应{% if meta.created %}<i class="sep"></i>生成于 {{ meta.created }}{% endif %}</p></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <a class="btn btn-sm" id="exportBundleBtn" href="/job/{{ job }}/download/bundle" download>一键打包导出全部文件</a>
+        <button class="btn btn-light btn-sm" id="openExportDirBtn" type="button" hidden>打开导出文件夹</button>
+      </div>
+    </div>
     <div class="downloads">
       {% if meta.docx_anon %}
       <a class="download-card primary" href="/job/{{ job }}/download/docx-anon" download>
@@ -47,24 +53,57 @@
     {% endif %}
   </section>
 
-  <section class="report-card">
-    <div class="report-head"><div class="report-title"><h2>核对投稿体检与改动记录</h2><a id="openReport" href="/job/{{ job }}/triage.html" target="_blank" rel="noopener">在新窗口打开 ↗</a></div><div class="tabs" role="tablist"><button class="tab on" type="button" role="tab" aria-selected="true" data-pane="triagePane" data-url="/job/{{ job }}/triage.html">投稿体检</button><button class="tab" type="button" role="tab" aria-selected="false" data-pane="auditPane" data-url="/job/{{ job }}/audit.html">审计报告<i class="sep"></i>{{ meta.audit_total }} 条</button>{% if has_preflight %}<button class="tab" type="button" role="tab" aria-selected="false" data-pane="preflightPane" data-url="/job/{{ job }}/preflight.html">输入稿体检</button>{% endif %}</div></div>
-    <div class="pane on" id="triagePane" role="tabpanel"><iframe src="/job/{{ job }}/triage.html" title="投稿体检报告"></iframe></div><div class="pane" id="auditPane" role="tabpanel" hidden><iframe src="/job/{{ job }}/audit.html" title="格式改动审计报告" loading="lazy"></iframe></div>{% if has_preflight %}<div class="pane" id="preflightPane" role="tabpanel" hidden><iframe src="/job/{{ job }}/preflight.html" title="输入稿版式体检报告" loading="lazy"></iframe></div>{% endif %}
+  <section class="panel download-panel" style="margin-bottom:18px">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <div><h2>本机排版视觉抽检（可选）</h2><p style="margin:2px 0 0">借本机 Word / WPS 或 LibreOffice 渲染成品前两页缩略图，所见即所得核对首页与版心（纯本地，不上传）</p></div>
+      <button class="btn btn-light btn-sm" type="button" id="visualPreviewBtn">生成首页排版预览</button>
+    </div>
+    <div id="visualPreviewMsg" style="font-size:var(--fs-aux);color:var(--ink3);margin-top:8px" hidden></div>
+    <div class="preview-grid" id="visualPreviewGrid" hidden></div>
   </section>
+
+  <section class="report-card">
+    <div class="report-head"><div class="report-title"><h2>核对投稿体检与改动记录</h2><div style="display:flex;gap:14px;align-items:center"><button type="button" id="printReportBtn" style="background:none;border:0;padding:0;color:var(--ink2);font-size:var(--fs-aux);cursor:pointer">打印当前报告</button><a id="openReport" href="/job/{{ job }}/triage.html" target="_blank" rel="noopener">在新窗口打开 ↗</a></div></div><div class="tabs" role="tablist"><button class="tab on" type="button" role="tab" aria-selected="true" data-pane="triagePane" data-url="/job/{{ job }}/triage.html">投稿体检</button><button class="tab" type="button" role="tab" aria-selected="false" data-pane="auditPane" data-url="/job/{{ job }}/audit.html">审计报告<i class="sep"></i>{{ meta.audit_total }} 条</button>{% if audit_preview and audit_preview['items'] %}<button class="tab" type="button" role="tab" aria-selected="false" data-pane="auditNativePane" data-url="/job/{{ job }}/audit.html">改动速览（可筛选）</button>{% endif %}{% if has_preflight %}<button class="tab" type="button" role="tab" aria-selected="false" data-pane="preflightPane" data-url="/job/{{ job }}/preflight.html">输入稿体检</button>{% endif %}</div></div>
+    <div class="pane on" id="triagePane" role="tabpanel"><iframe src="/job/{{ job }}/triage.html" title="投稿体检报告"></iframe></div><div class="pane" id="auditPane" role="tabpanel" hidden><iframe src="/job/{{ job }}/audit.html" title="格式改动审计报告" loading="lazy"></iframe></div>{% if audit_preview and audit_preview['items'] %}<div class="pane" id="auditNativePane" role="tabpanel" hidden><div class="audit-native"><div class="audit-toolbar"><div class="audit-pills"><button type="button" class="filter-btn on" data-audit-cat="">全部 ({{ audit_preview.total }})</button>{% for cat, cnt in audit_preview.categories %}<button type="button" class="filter-btn" data-audit-cat="{{ cat|e }}">{{ cat }} ({{ cnt }})</button>{% endfor %}</div><input type="search" class="audit-search" id="auditNativeSearch" placeholder="按改动内容筛选…" aria-label="筛选审计改动"></div><div class="audit-list" id="auditNativeList">{% for it in audit_preview['items'] %}<div class="audit-row" data-cat="{{ it.action|e }}" data-q="{{ (it.action ~ ' ' ~ it.before ~ ' ' ~ it.after ~ ' ' ~ it.target)|lower|e }}"><div class="audit-act">{{ it.action }}{% if it.target %}<div style="font-weight:400;color:var(--ink3);margin-top:2px">{{ it.target }}</div>{% endif %}</div><div class="audit-diff">{% if it.before %}<del>{{ it.before }}</del>{% endif %}{% if it.after %}<ins>{{ it.after }}</ins>{% elif not it.before %}已按规则调整{% endif %}</div></div>{% endfor %}</div>{% if audit_preview.truncated %}<p style="font-size:var(--fs-aux);color:var(--ink3);margin:10px 0 0">速览展示前 250 条；完整 {{ audit_preview.total }} 条及逐条驳回请切换到「审计报告」标签页。</p>{% endif %}</div></div>{% endif %}{% if has_preflight %}<div class="pane" id="preflightPane" role="tabpanel" hidden><iframe src="/job/{{ job }}/preflight.html" title="输入稿版式体检报告" loading="lazy"></iframe></div>{% endif %}
+  </section>
+
+  {% if ai_on %}
+  <details class="panel download-panel" id="aiQaPanel" style="margin-top:18px">
+    <summary style="cursor:pointer;font-weight:600;font-size:var(--fs-title);list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px">
+      <span>AI 深度质检与投稿顾问 <span style="font-weight:400;font-size:var(--fs-aux);color:var(--ink3);margin-left:6px">只读审查与草稿参考，绝不自动改写正文</span></span>
+      <span style="font-size:var(--fs-aux);color:var(--accent);font-weight:400">点击展开 ▾</span>
+    </summary>
+    <div style="margin-top:14px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <button type="button" class="btn btn-light btn-sm" id="aiAnonBtn">语义级匿名泄露扫描</button>
+        <button type="button" class="btn btn-light btn-sm" id="aiRefBtn">参考文献结构与引用核验</button>
+        <button type="button" class="btn btn-light btn-sm" id="aiVisBtn">多模态首页版式巡检 (VLM)</button>
+        <button type="button" class="btn btn-light btn-sm" id="aiCoverBtn">起草中文投稿信</button>
+      </div>
+      <div id="aiToolOut" style="font-size:var(--fs-aux);line-height:1.8;color:var(--ink2);background:var(--soft);border:1px solid var(--line2);border-radius:10px;padding:12px 14px;white-space:pre-wrap;margin-bottom:14px" hidden></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input type="text" id="aiAdvisorInput" placeholder="基于本稿实测数据与《{{ journal.name }}》规则提问，例如：摘要超字数怎么办？" style="flex:1;min-width:240px;height:38px;border:1px solid var(--line);border-radius:8px;padding:0 12px;font-size:var(--fs-body);background:var(--surface, #fff);color:var(--ink)">
+        <button type="button" class="btn btn-sm" id="aiAdvisorBtn">问投稿顾问</button>
+      </div>
+      <div id="aiAdvisorOut" style="font-size:var(--fs-aux);line-height:1.85;color:var(--ink2);background:var(--soft);border:1px solid var(--line2);border-radius:10px;padding:12px 14px;white-space:pre-wrap;margin-top:10px" hidden></div>
+    </div>
+  </details>
+  {% endif %}
 
   <section class="panel download-panel" style="margin-top:18px">
     <h2>换刊 / 对比 / 补录</h2><p>同一份稿件不必重新上传：直接按另一本刊的规则再出一版，或先看看两本刊差在哪</p>
     <form method="post" action="/job/{{ job }}/retry" id="retryForm" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-      <select name="journal" aria-label="选择目标期刊" style="flex:1;min-width:200px;height:42px;border:1px solid var(--line);border-radius:9px;padding:0 12px;font-size:var(--fs-body);color:var(--ink);background:#fff">
-        {% for j in journals %}<option value="{{ j.id }}" {% if j.id == journal.id %}selected{% endif %}>{{ j.name }}</option>{% endfor %}
+      <select name="journal" class="js-jpicker" aria-label="选择目标期刊">
+        {% for j in journals %}<option value="{{ j.id }}" data-en="{{ j.en or '' }}" data-lang="{{ 'en' if j.lang == 'en' else 'zh' }}" {% if j.id == journal.id %}selected{% endif %}>{{ j.name }}</option>{% endfor %}
       </select>
       <button class="btn btn-light" type="submit">按这本刊重排<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 10h13M11 5l5 5-5 5"/></svg></button>
     </form>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
-      <select id="diffTo" aria-label="选择对比期刊" style="flex:1;min-width:200px;height:40px;border:1px solid var(--line);border-radius:9px;padding:0 12px;font-size:var(--fs-body);color:var(--ink);background:#fff">
-        {% for j in journals %}<option value="{{ j.id }}" {% if j.id == journal.id %}selected{% endif %}>{{ j.name }}</option>{% endfor %}
+      <select id="diffTo" class="js-jpicker" aria-label="选择对比期刊">
+        {% for j in journals %}<option value="{{ j.id }}" data-en="{{ j.en or '' }}" data-lang="{{ 'en' if j.lang == 'en' else 'zh' }}" {% if j.id == journal.id %}selected{% endif %}>{{ j.name }}</option>{% endfor %}
       </select>
       <a class="btn btn-light" id="diffLink" href="/job/{{ job }}/diff?to={{ journal.id }}">只看两刊差异</a>
+      <a class="btn btn-light" href="/triage-matrix?job={{ job }}">多刊横向预体检</a>
       <a class="btn btn-light" href="/job/{{ job }}/details">补充 / 修改作者信息</a>
     </div>
   </section>
@@ -91,27 +130,181 @@
       });
     });
   });
+  /* 一键导出到文件夹（桌面壳直接落到自建子目录，浏览器下载 ZIP） */
+  const bundleBtn=document.getElementById('exportBundleBtn');
+  const openDirBtn=document.getElementById('openExportDirBtn');
+  let lastExportDir='';
+  if(bundleBtn){
+    bundleBtn.addEventListener('click',e=>{
+      const api=window.pywebview&&window.pywebview.api;
+      if(!api||!api.export_job_folder)return;
+      e.preventDefault();
+      api.export_job_folder('{{ job }}').then(r=>{
+        if(r&&r.ok){
+          lastExportDir=r.dir||'';
+          toast('已导出 '+r.count+' 个文件到 '+lastExportDir);
+          if(openDirBtn&&lastExportDir)openDirBtn.hidden=false;
+        }else if(r&&r.message){toast('导出失败：'+r.message);}
+      });
+    });
+  }
+  if(openDirBtn){
+    openDirBtn.addEventListener('click',()=>{
+      const api=window.pywebview&&window.pywebview.api;
+      if(api&&api.open_folder&&lastExportDir)api.open_folder(lastExportDir);
+    });
+  }
+  /* 打印当前激活的报告 iframe */
+  const printBtn=document.getElementById('printReportBtn');
+  if(printBtn){
+    printBtn.addEventListener('click',()=>{
+      const activeFrame=document.querySelector('.pane.on iframe');
+      if(activeFrame&&activeFrame.contentWindow){activeFrame.contentWindow.focus();activeFrame.contentWindow.print();}
+    });
+  }
+  /* 本机视觉抽检预览 */
+  const vpBtn=document.getElementById('visualPreviewBtn');
+  const vpMsg=document.getElementById('visualPreviewMsg');
+  const vpGrid=document.getElementById('visualPreviewGrid');
+  if(vpBtn){
+    vpBtn.addEventListener('click',()=>{
+      vpBtn.disabled=true;
+      vpBtn.textContent='正在本机渲染预览…';
+      vpMsg.hidden=true;
+      fetch('/job/{{ job }}/visual-preview',{method:'POST'}).then(r=>r.json()).then(d=>{
+        vpBtn.disabled=false;
+        vpBtn.textContent='重新生成首页预览';
+        vpMsg.textContent=d.message||'';
+        vpMsg.hidden=!vpMsg.textContent;
+        if(d.ok&&d.images&&d.images.length){
+          const ts=Date.now();
+          const orig=Array.isArray(d.orig_images)?d.orig_images:[];
+          if(orig.length){
+            vpGrid.innerHTML=d.images.map((u,i)=>{
+              const ou=orig[i];
+              const left=ou?('<div class="preview-item"><img src="'+ou+'?t='+ts+'" alt="原稿第'+(i+1)+'页"><span>原稿 · 第 '+(i+1)+' 页（转换前）</span></div>'):'';
+              const right='<div class="preview-item"><img src="'+u+'?t='+ts+'" alt="成品第'+(i+1)+'页"><span>成品 · 第 '+(i+1)+' 页（排版后）</span></div>';
+              return left+right;
+            }).join('');
+          }else{
+            vpGrid.innerHTML=d.images.map((u,i)=>'<div class="preview-item"><img src="'+u+'?t='+ts+'" alt="第'+(i+1)+'页预览"><span>第 '+(i+1)+' 页（本机渲染抽检）</span></div>').join('');
+          }
+          vpGrid.hidden=false;
+        }
+      }).catch(()=>{
+        vpBtn.disabled=false;
+        vpBtn.textContent='生成首页排版预览';
+        vpMsg.textContent='预览请求失败，请重试。';
+        vpMsg.hidden=false;
+      });
+    });
+  }
 </script>
 <script>
 const tabs=[...document.querySelectorAll('.tab')],openReport=document.getElementById('openReport');
 /* 报告与本页同源，直接量高度铺开，避免 iframe 内再套一条滚动条 */
-const fit=f=>{if(!f)return;try{const d=f.contentDocument;if(d&&d.documentElement){const h=Math.max(d.documentElement.scrollHeight,d.body?d.body.scrollHeight:0);if(h>0)f.style.height=(h+6)+'px'}}catch(e){}};
+const isActivePane=f=>{const p=f&&f.closest('.pane');return !!(p&&p.classList.contains('on')&&!p.hidden)};
+const activeFrame=()=>document.querySelector('.pane.on iframe');
+const fit=f=>{if(!f||!isActivePane(f))return;try{const d=f.contentDocument;if(d&&d.documentElement){const h=Math.max(d.documentElement.scrollHeight,d.body?d.body.scrollHeight:0);if(h>0)f.style.height=(h+6)+'px'}}catch(e){}};
 /* 审计报告里的分组会展开/收起、搜索会过滤行，iframe 内容高度随之变化；
-   不跟着重铺的话，操作一次就在报告内部多出一条滚动条。同源可控，直接
-   在子文档 body 上挂 ResizeObserver。 */
-const observe=f=>{try{const d=f.contentDocument;if(!d||!d.body||f._ro)return;const ro=new ResizeObserver(()=>fit(f));ro.observe(d.body);f._ro=ro}catch(e){}};
-const settle=f=>{fit(f);observe(f)};
-tabs.forEach(tab=>tab.addEventListener('click',()=>{tabs.forEach(item=>{const active=item===tab;item.classList.toggle('on',active);item.setAttribute('aria-selected',active?'true':'false');const pane=document.getElementById(item.dataset.pane);pane.classList.toggle('on',active);pane.hidden=!active;if(active)settle(pane.querySelector('iframe'))});openReport.href=tab.dataset.url}));
-const allFrames=()=>document.querySelectorAll('.pane iframe');
-allFrames().forEach(f=>{f.addEventListener('load',()=>settle(f));settle(f)});
-window.addEventListener('load',()=>allFrames().forEach(settle));
-setTimeout(()=>allFrames().forEach(settle),700);
+   不跟着重铺的话，操作一次就在报告内部多出一条滚动条。同源可控，仅对当前
+   激活 tab 的子文档 body 挂 ResizeObserver，避免触碰隐藏的 lazy iframe。 */
+const unobserve=f=>{if(f&&f._ro){try{f._ro.disconnect()}catch(e){}f._ro=null;f._roBody=null}};
+const observe=f=>{if(!f||!isActivePane(f))return;try{const d=f.contentDocument;if(!d||!d.body)return;if(f._ro&&f._roBody===d.body)return;unobserve(f);const ro=new ResizeObserver(()=>{if(isActivePane(f))fit(f)});ro.observe(d.body);f._ro=ro;f._roBody=d.body}catch(e){}};
+const settle=f=>{if(!f||!isActivePane(f))return;fit(f);observe(f)};
+tabs.forEach((tab,idx)=>{
+  tab.addEventListener('click',()=>{tabs.forEach(item=>{const active=item===tab;item.classList.toggle('on',active);item.setAttribute('aria-selected',active?'true':'false');const pane=document.getElementById(item.dataset.pane);pane.classList.toggle('on',active);pane.hidden=!active;const frame=pane.querySelector('iframe');if(active)settle(frame);else unobserve(frame)});openReport.href=tab.dataset.url});
+  tab.addEventListener('keydown',e=>{
+    if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
+    e.preventDefault();
+    const next=tabs[(idx+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length];
+    next.focus();next.click();
+  });
+});
+document.querySelectorAll('.pane iframe').forEach(f=>{f.addEventListener('load',()=>{if(isActivePane(f))settle(f)})});
+settle(activeFrame());
+window.addEventListener('load',()=>settle(activeFrame()));
+setTimeout(()=>settle(activeFrame()),700);
 const diffTo=document.getElementById('diffTo'),diffLink=document.getElementById('diffLink');
 if(diffTo)diffTo.addEventListener('change',()=>{diffLink.href='/job/{{ job }}/diff?to='+diffTo.value});
 /* 防重复提交：换刊重排是慢操作，双击的第二个请求会被后端任务锁挡回
-   「正在处理」页；前端先把按钮禁掉并盖遮罩（F11） */
+   「正在处理」页；前端先把按钮禁掉并盖遮罩 */
 const retryForm=document.getElementById('retryForm');
 if(retryForm)retryForm.addEventListener('submit',()=>{const b=retryForm.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;document.getElementById('renderOverlay').hidden=false});
 window.addEventListener('pageshow',event=>{if(event.persisted){const b=retryForm&&retryForm.querySelector('button[type="submit"]');if(b)b.disabled=false;const o=document.getElementById('renderOverlay');if(o)o.hidden=true}});
+/* 原生改动速览筛选（分类 + 关键词） */
+(function(){
+  const pane=document.getElementById('auditNativePane');
+  if(!pane)return;
+  const pills=[...pane.querySelectorAll('[data-audit-cat]')];
+  const search=document.getElementById('auditNativeSearch');
+  const rows=[...pane.querySelectorAll('.audit-row')];
+  let curCat='';
+  function apply(){
+    const q=(search&&search.value||'').trim().toLowerCase();
+    rows.forEach(r=>{
+      const okCat=!curCat||r.dataset.cat===curCat;
+      const okQ=!q||(r.dataset.q||'').includes(q);
+      r.hidden=!(okCat&&okQ);
+    });
+  }
+  pills.forEach(p=>p.addEventListener('click',()=>{
+    curCat=p.dataset.auditCat||'';
+    pills.forEach(x=>x.classList.toggle('on',x===p));
+    apply();
+  }));
+  if(search)search.addEventListener('input',apply);
+})();
+/* AI 深度质检与投稿顾问交互 */
+(function(){
+  const out=document.getElementById('aiToolOut');
+  const advOut=document.getElementById('aiAdvisorOut');
+  const advIn=document.getElementById('aiAdvisorInput');
+  function showOut(el,text){if(!el)return;el.textContent=text;el.hidden=!text;}
+  async function runTool(btn,url,body,formatFn){
+    if(!btn)return;
+    const old=btn.textContent;btn.disabled=true;btn.textContent='分析中…';
+    try{
+      const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+      const d=await r.json();
+      showOut(out,d.ok?formatFn(d):(d.message||'调用失败'));
+    }catch(e){showOut(out,'请求失败：'+e);}finally{btn.disabled=false;btn.textContent=old;}
+  }
+  const anonBtn=document.getElementById('aiAnonBtn');
+  if(anonBtn)anonBtn.addEventListener('click',()=>runTool(anonBtn,'/job/{{ job }}/ai/anonymity-scan',{},d=>{
+    if(!d.findings||!d.findings.length)return '语义级匿名审查完成：未发现明显的隐性自引、机构或课题组泄露线索。';
+    return '发现 '+d.findings.length+' 处疑似隐性匿名泄露（请人工复核原稿）：\n'+d.findings.map((f,i)=>(i+1)+'. ['+(f.severity==='high'?'高风险':'中风险')+' · '+f.leak_type+'] 块#'+(f.idx??'-')+'：「'+f.snippet+'」→ '+f.suggestion).join('\n');
+  }));
+  const refBtn=document.getElementById('aiRefBtn');
+  if(refBtn)refBtn.addEventListener('click',()=>runTool(refBtn,'/job/{{ job }}/ai/ref-check',{},d=>{
+    if(d.message)return d.message;
+    const c=d.check||{};
+    const lines=['已结构化解析 '+(c.total_refs||0)+' 条参考文献（正文顺序引文 '+((c.cited_numbers_count)||0)+' 处）。'];
+    if(c.out_of_range_citations&&c.out_of_range_citations.length)lines.push('• 正文越界引文编号：'+c.out_of_range_citations.join(', '));
+    if(c.incomplete_refs&&c.incomplete_refs.length)lines.push('• 缺项文献（'+c.incomplete_refs.length+' 条）：'+c.incomplete_refs.slice(0,8).map(x=>'第'+x.no+'条缺'+x.missing.join('/')).join('；'));
+    if(c.uncited_refs&&c.uncited_refs.length)lines.push('• 疑似正文未引文献（'+c.uncited_refs.length+' 条）：'+c.uncited_refs.slice(0,8).map(x=>'第'+x.no+'条《'+x.title.slice(0,22)+'》').join('；'));
+    if(lines.length===1)lines.push('未发现明显的缺项、越界或漏引问题。');
+    return lines.join('\n');
+  }));
+  const visBtn=document.getElementById('aiVisBtn');
+  if(visBtn)visBtn.addEventListener('click',()=>runTool(visBtn,'/job/{{ job }}/ai/visual-inspect',{},d=>{
+    const rep=d.report||{};
+    const lines=['【VLM 版式视觉评分】'+(rep.score??'—')+' 分 · '+(rep.summary||'')];
+    (rep.issues||[]).forEach((it,i)=>lines.push((i+1)+'. 第'+it.page+'页 ['+it.area+'/'+(it.severity||'medium')+'] '+it.detail));
+    return lines.join('\n');
+  }));
+  const coverBtn=document.getElementById('aiCoverBtn');
+  if(coverBtn)coverBtn.addEventListener('click',()=>runTool(coverBtn,'/job/{{ job }}/ai/draft-field',{field:'cover_letter'},d=>'【中文投稿信草稿（仅供参考）】\n'+(d.draft||'')));
+  const advBtn=document.getElementById('aiAdvisorBtn');
+  if(advBtn&&advIn)advBtn.addEventListener('click',async()=>{
+    const q=(advIn.value||'').trim();if(!q)return;
+    const old=advBtn.textContent;advBtn.disabled=true;advBtn.textContent='思考中…';
+    try{
+      const r=await fetch('/job/{{ job }}/ai/advisor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q})});
+      const d=await r.json();
+      showOut(advOut,d.ok?(d.answer||''):(d.message||'回答失败'));
+    }catch(e){showOut(advOut,'请求失败：'+e);}finally{advBtn.disabled=false;advBtn.textContent=old;}
+  });
+})();
 </script>
 {% endblock %}

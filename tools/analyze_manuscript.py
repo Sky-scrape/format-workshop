@@ -8,8 +8,6 @@
 import sys
 import zipfile
 from collections import Counter
-from xml.etree import ElementTree as ET
-
 from pathlib import Path
 
 # embeddable Python（_pth 模式）不会把脚本所在目录放进 sys.path——
@@ -95,7 +93,7 @@ def analyze(path):
     spacing_combo = Counter()
     for p in paras:
         ppr = p.find(q("pPr"))
-        rpr = p.find(q("rPr")) if ppr is not None else p.find(q("rPr"))
+        rpr = ppr.find(q("rPr")) if ppr is not None else None
         info = run_info(rpr)
         if info and (info[0] or info[1]):
             font_combo[(info[0], info[1])] += 1

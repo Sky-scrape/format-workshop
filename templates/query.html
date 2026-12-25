@@ -53,7 +53,7 @@
 .qrow.qdiff .qlabel{color:var(--gold)}
 .jcell-tags{display:flex;gap:5px;margin-top:4px;flex-wrap:wrap}
 
-/* 推定项：披露全量，≥12 条折叠（同 F16NOISE 口径） */
+/* 推定项：披露全量，≥12 条折叠 */
 .q-assume details>summary{cursor:pointer;font-size:var(--fs-aux);color:var(--gold)}
 .q-assume ul{margin:8px 0 0;padding-left:18px}
 .q-assume li{font-size:var(--fs-aux);color:var(--ink2);line-height:1.9}
@@ -91,6 +91,14 @@
 {%- else -%}<span class="qmissing">该刊没有登记推定项</span>{%- endif -%}
 {%- endmacro %}
 <div class="query-shell{% if cmp %} qcompare{% endif %}"{% if cmp %} style="--qcols:{{ views|length }}"{% endif %}>
+  <div class="subtabs" aria-label="期刊库视图切换">
+    <a class="subtab on" href="/query">格式查询与对比</a>
+    <a class="subtab" href="/journals">全部期刊规则</a>
+    <a class="subtab" href="/triage-matrix">多刊预体检</a>
+    <div class="subtabs-right">
+      <a class="btn btn-light btn-sm" href="/journals/new">+ 从稿约新建</a>
+    </div>
+  </div>
   <div class="query-head">
     <div>
       <h1>论文格式查询</h1>
@@ -105,7 +113,7 @@
     <span class="pb-chip">{{ v.name }}<a href="{{ v.remove_url }}" aria-label="移除 {{ v.name }}">×</a></span>
     {% endfor %}
     {% if not views %}<span class="qmissing" style="font-size:var(--fs-body)">还没选刊</span>{% endif %}
-    <button class="pb-add" type="button" id="qAdd"{% if not views %} hidden{% endif %}>
+    <button class="pb-add" type="button" id="qAdd" aria-haspopup="true" aria-expanded="false"{% if not views %} hidden{% endif %}>
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 4v12M4 10h12"/></svg>添加期刊（{{ views|length }}/{{ query_max }}）
     </button>
     {% if views %}<a class="pb-clear" href="/query">清空</a>{% endif %}
@@ -263,15 +271,15 @@ const inlinePop=pop.classList.contains('q-inline');
 /* 选刊会整页跳转：跳走前把搜索词、滚动位置、弹层开合存进 sessionStorage，回来时还原 */
 const QSTATE='qPickerState';
 const go=()=>{sessionStorage.setItem(QSTATE,JSON.stringify({y:scrollY,q:(document.getElementById('qSearch')||{}).value||'',open:!pop.hidden&&!inlinePop}));location.href='/query'+(sel.length?'?journals='+sel.join(','):'')};
-const openPop=()=>{const r=addBtn.getBoundingClientRect(),w=Math.max(340,440);pop.style.width=w+'px';pop.style.left=Math.max(8,Math.min(r.right-w,window.innerWidth-w-8))+'px';pop.style.top=(r.bottom+6)+'px';pop.hidden=false;setTimeout(()=>document.getElementById('qSearch').focus({preventScroll:true}),40)};
-const closePop=()=>{if(inlinePop)return;pop.hidden=true};
+const openPop=()=>{const r=addBtn.getBoundingClientRect(),w=Math.min(440,window.innerWidth-16);pop.style.width=w+'px';pop.style.left=Math.max(8,Math.min(r.right-w,window.innerWidth-w-8))+'px';const spaceBelow=window.innerHeight-r.bottom-12,spaceAbove=r.top-12,openAbove=spaceBelow<260&&spaceAbove>spaceBelow;const maxH=Math.max(200,Math.min(480,(openAbove?spaceAbove:spaceBelow)-8));const list=pop.querySelector('.journal-list');if(list)list.style.maxHeight=Math.max(120,maxH-88)+'px';pop.style.top='0px';pop.hidden=false;const popH=pop.getBoundingClientRect().height;pop.style.top=openAbove?Math.max(8,r.top-popH-6)+'px':Math.max(8,Math.min(r.bottom+6,window.innerHeight-popH-8))+'px';if(addBtn)addBtn.setAttribute('aria-expanded','true');setTimeout(()=>document.getElementById('qSearch').focus({preventScroll:true}),40)};
+const closePop=(restoreFocus=false)=>{if(inlinePop||pop.hidden)return;pop.hidden=true;if(addBtn){addBtn.setAttribute('aria-expanded','false');if(restoreFocus)addBtn.focus({preventScroll:true})}};
 if(!inlinePop&&pop.parentElement!==document.body)document.body.appendChild(pop);
 if(addBtn)addBtn.addEventListener('click',e=>{e.stopPropagation();pop.hidden?openPop():closePop()});
 pop.addEventListener('click',e=>e.stopPropagation());
 document.addEventListener('click',e=>{if(!pop.hidden&&!pop.contains(e.target)&&(!addBtn||!addBtn.contains(e.target)))closePop()});
-document.addEventListener('keydown',e=>{if(e.key==='Escape')closePop()});
-window.addEventListener('resize',closePop);
-window.addEventListener('scroll',closePop,{passive:true});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!inlinePop&&!pop.hidden)closePop(true)});
+window.addEventListener('resize',()=>closePop());
+window.addEventListener('scroll',e=>{if(pop.contains(e.target))return;closePop()},{passive:true});
 document.querySelectorAll('.q-check').forEach(chk=>chk.addEventListener('change',()=>{
   const id=chk.value;
   if(chk.checked){

@@ -1,28 +1,12 @@
 """Chicago author-date 文献条目格式化器（杂志/期刊与专著两类）。"""
 
-from .common import (Build, add_italic_title, doi_of, initials_text, period,
-                     split_name, year_of)
-
-
-def _author(name):
-    sur, initials = split_name(name)
-    ini = initials_text(initials, spaced=True)
-    return f"{sur}, {ini}".strip().rstrip(",") if ini else sur
-
-
-def _authors(names):
-    names = [n for n in names if n]
-    if not names:
-        return ""
-    parts = [_author(n) for n in names]
-    if len(parts) == 1:
-        return parts[0]
-    return ", ".join(parts[:-1]) + ", and " + parts[-1]
+from .common import (Build, add_italic_title, author_list, doi_of, period,
+                     year_of)
 
 
 def _journal(entry, b):
     year = year_of(entry)
-    b.add(f"{_authors(entry.get('authors') or [])} {year}. ")
+    b.add(f"{author_list(entry.get('authors') or [], ', and ', ', and ')} {year}. ")
     b.add(f'"{period(entry.get("title") or "").rstrip(".")}." ')
     journal = entry.get("journal") or ""
     vol = entry.get("volume") or ""
@@ -46,7 +30,7 @@ def _journal(entry, b):
 
 def _book(entry, b):
     year = year_of(entry)
-    b.add(f"{_authors(entry.get('authors') or [])} {year}. ")
+    b.add(f"{author_list(entry.get('authors') or [], ', and ', ', and ')} {year}. ")
     add_italic_title(b, entry.get("title") or "")
     pub = entry.get("publisher") or ""
     if pub:

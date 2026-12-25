@@ -34,7 +34,7 @@ def read_json(path, default=None):
 def replace_with_retry(src, dst):
     """原子替换；Windows 上目标被读者短暂打开时做有限退避，不无限等待。
 
-    4 次退避共约 0.24s，最后一次直接抛出（FX1 实测 0.247s）。
+    4 次退避共约 0.24s，最后一次直接抛出（实测 0.247s）。
     """
     delays = (0.02, 0.04, 0.08, 0.1, 0.2)
     for attempt in range(5):
@@ -67,16 +67,11 @@ def write_json_atomic(path, data, replace=None):
         tmp.unlink(missing_ok=True)
 
 
-def write_meta(d, meta):
-    """meta.json 原子写（F34），并支持同任务的并发写者。"""
-    write_json_atomic(d / "meta.json", meta)
-
-
 def read_meta(d):
     """读任务 meta；坏文件按「从现场文件推断最低限度状态」兜底。
 
     进程硬杀会留下截断的 JSON，一条坏 meta 不许把 history 和任务页整页
-    拖成 500（F34）。推断只回答「这个任务走到了哪一步、还剩什么可用」，
+    拖成 500。推断只回答「这个任务走到了哪一步、还剩什么可用」，
     救不回的字段留空，由各页面按缺失兜底（fail_page 会把推断结果写回，
     相当于就地自愈，不再等 24 小时 TTL 整目录删除）。
     """

@@ -97,7 +97,7 @@ def _norm_core(text):
 
 
 def _require_paired(by_idx, b, el):
-    """删前置区身份行前的最后一道核对（F4-5）：待删元素必须真的坐在
+    """删前置区身份行前的最后一道核对：待删元素必须真的坐在
     IR 声明的位置上，且文字与 IR 一致（或只差编号前缀——渲染器会重写
     标题编号）。错位时删的是无关段落、真身份行反而留下，两头都不可
     挽回，宁可拒绝产出请人工重跑。sdt 等定位不到的块在调用方已跳过，
@@ -119,7 +119,7 @@ def _droppable(by_idx, b, by_text_fallback=False):
     IR 是解析时的快照：sdt 内容控件里的块、渲染后搬过家的块在成品 body
     里可能找不到或对不上。找不到的静默跳过（sdt 段落不参与前置区推断是
     parse 端的既定行为，不在这里重复删除），对得上的返回元素——身份块的
-    删除必须经过它核对，防止按错位 idx 删掉无关段落（F4-5）。核对不上
+    删除必须经过它核对，防止按错位 idx 删掉无关段落。核对不上
     （错位删错段落、真身份行留下）两头都不可挽回，拒绝产出请人工重跑。
 
     by_text_fallback：给致谢小节的成员块用。表注层序重排（渲染器既定
@@ -191,7 +191,24 @@ def main():
     removed = []
 
     # ---- 0. 作者信息页：整页删除（该页段落带专用样式，不必猜范围）----
-    page_paras = [p for p in doc.paragraphs if p.style is not None and p.style.name == "作者信息页"]
+    # 一次从 doc.styles 收集目标 style_id，直接读段落 w:pStyle/@w:val，
+    # 避免逐段触发 python-docx 的 p.style 全量样式枚举。
+    author_page_style_ids = {
+        s.style_id for s in doc.styles
+        if s.name == "作者信息页"
+        and getattr(s, "style_id", None)
+        and getattr(getattr(s, "type", None), "name", None) == "PARAGRAPH"
+    }
+    page_paras = []
+    if author_page_style_ids:
+        ppr_tag, pstyle_tag, val_attr = qn("w:pPr"), qn("w:pStyle"), qn("w:val")
+        for p_el in doc.element.body.findall(qn("w:p")):
+            ppr = p_el.find(ppr_tag)
+            if ppr is None:
+                continue
+            st = ppr.find(pstyle_tag)
+            if st is not None and st.get(val_attr) in author_page_style_ids:
+                page_paras.append(Paragraph(p_el, doc))
     if page_paras:
         removed.append(f"作者信息页（{len(page_paras)} 行）")
         for p in page_paras:
@@ -200,7 +217,7 @@ def main():
     # ---- 1. 前置区：保留标题与副标题，其余（作者行、单位行）删掉 ----
     # 副标题的排版约定是破折号（——/—/-/–）打头；单位/地址行常被写成
     # 「- 北京大学经济学院，…」甚至「—北京大学经济学院，…」，当副标题静默
-    # 保留会把单位留在匿名稿里（F10 修了半角连字符，F4-6 补上破折号）。
+    # 保留会把单位留在匿名稿里。
     # 所以身份扫描放在副标题豁免之前：命中身份词的破折号行也删。
     fm_seen = 0
     first_blk = ir["blocks"][0] if ir["blocks"] else None
@@ -223,13 +240,13 @@ def main():
                                    f"（「{txt[:30]}」），请人工检查")
                 continue
             # 标题藏在内容控件（sdt）里：作者行顶成了「第一个前置区段」，
-            # 不能当标题放行（F4-4），落到下面按普通前置区行处理
+            # 不能当标题放行，落到下面按普通前置区行处理
         if _identity_hit(txt):
             if txt:
                 note = ("（破折号行命中身份词）"
                         if txt.startswith(("——", "—", "-", "–")) else "")
                 removed.append(f"作者署名{note}：{txt[:40]}")
-            _require_paired(by_idx, b, el)   # 删前核对：idx 错位即拒绝产出（F4-5）
+            _require_paired(by_idx, b, el)   # 删前核对：idx 错位即拒绝产出
             el._p.getparent().remove(el._p)
             continue
         if txt.startswith(("——", "—", "-", "–")):
@@ -250,7 +267,7 @@ def main():
     SAFETY_TYPES = {"authors", "affiliations", "author_note", "funding_statement",
                     "corresponding_author",
                     # apply_details 补录注入的英文作者/单位块，与中文署名
-                    # 同属身份信息：拼音名、英文单位同样能反查作者（F4-2）
+                    # 同属身份信息：拼音名、英文单位同样能反查作者
                     "english_authors", "english_affiliations"}
     drop_types = SAFETY_TYPES | listed
 
@@ -264,7 +281,7 @@ def main():
     # 既泄露了致谢内容，又让成品多出一段没头没尾的文字。
     # parse_docx 从不产出 acknowledgement 类型（「致谢」标题被 UNNUMBERED_H1
     # 判成 heading1），所以标题只能按文本命中识别，不能再要求块类型在
-    # drop_types 里——否则致谢小节永远删不掉（F4-1）。标题词必须独占一段
+    # drop_types 里——否则致谢小节永远删不掉。标题词必须独占一段
     # （可带编号前缀与标点）：正文里出现「致谢」字样的段落不能连坐。
     ack_idx = set()
     for pos, b in enumerate(ir["blocks"]):
@@ -284,8 +301,8 @@ def main():
     for b in ir["blocks"]:
         # 核对只对「要按它删东西」的块做：本工具只删前置区、安全类型与
         # 致谢小节，其余块（渲染器会归一标签/分隔符/编号、重排表注层序，
-        # 元素文字与 IR 不同属既定行为）不经过核对，也不该被误伤（F4-5）
-        # 的反面——把没动的块误判成漂移、拒绝整份交付。
+        # 元素文字与 IR 不同属既定行为）不经过核对，也不该被误伤——核对
+        # 的反面是把没动的块误判成漂移、拒绝整份交付。
         if (b["type"] != "front_matter" and b["type"] not in drop_types
                 and b["idx"] not in ack_idx):
             continue
@@ -310,7 +327,7 @@ def main():
     # 规则集声明了、IR 里却一个对应块都没有的类型：点名让用户人工检查。
     # parse_docx 现阶段产不出 funding_statement 这类块（基金在脚注里，
     # 由第 4 步按文本清），声明了却零命中不该静默——静默等于编辑部看到的
-    # 匿名稿里可能还留着这类内容（F4-1）。
+    # 匿名稿里可能还留着这类内容。
     for t in sorted(listed - {"acknowledgement"}):
         if not any(b["type"] == t for b in ir["blocks"]):
             removed.append(f"声明了 {t} 但全文无该类型块：本工具按类型找不到"
@@ -396,7 +413,7 @@ def main():
     doc.save(a.out)
     # 正文删干净不等于交付安全：修订作者、批注作者、Word 属性和 WPS 账号
     # 都可能还带着身份。匿名稿一律连这些一起清，再做一次硬性检查。
-    # 清理或闸门失败时输出文件必须撤下交付名（F4-7）：留着的就是「已保存
+    # 清理或闸门失败时输出文件必须撤下交付名：留着的就是「已保存
     # 但未清元数据」或「未过闸」的版本，CLI 直跑没有应用内 .staging 中转，
     # 谁拿到谁就当成品。失败即删除，重新跑一遍就是干净现场。
     try:
@@ -405,7 +422,8 @@ def main():
     except BaseException:
         Path(a.out).unlink(missing_ok=True)
         raise
-    print(json.dumps({"removed": removed, "metadata_removed": meta_removed},
+    print(json.dumps({"removed": removed, "metadata_removed": meta_removed,
+                      "meta_checked_strict": True},
                      ensure_ascii=False))
 
 

@@ -1,7 +1,7 @@
 # Ask a top-level window to close itself (WM_CLOSE) and wait until it is
 # really gone. Called by tools/app_ctl.py (stop) before force-killing the
 # desktop shell: WM_CLOSE takes the shell's own close path (native confirm
-# while a conversion is running, geometry saved on closing - D-05/D-01),
+# while a conversion is running, geometry saved on closing),
 # where Stop-Process -Force would cut a running conversion in half with no
 # confirmation at all.
 #
@@ -37,7 +37,7 @@ public static extern bool IsWindowVisible(System.IntPtr hWnd);
 $hwnd = [PaperShell.Win32Close]::FindWindow($null, $Title)
 if ($hwnd -eq [System.IntPtr]::Zero) { exit 2 }
 
-# Post, not send: the shell may answer with a modal confirm box (D-05);
+# Post, not send: the shell may answer with a modal confirm box;
 # SendMessage would block this script until the user answers, Post leaves
 # the deadline in the polling loop below.
 [void][PaperShell.Win32Close]::PostMessage($hwnd, 0x0010, [System.IntPtr]::Zero, [System.IntPtr]::Zero)

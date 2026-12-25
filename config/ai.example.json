@@ -8,5 +8,6 @@
   "max_blocks": 300,
   "send_mode": "snippet",
   "snippet_chars": 60,
-  "retries": 1
+  "retries": 1,
+  "allow_lan_endpoint": false
 }

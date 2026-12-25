@@ -31,8 +31,24 @@ def initials_text(initials, spaced=True):
     return sep.join(i[0].upper() + "." for i in initials if i)
 
 
-def surname(name):
-    return split_name(name)[0]
+def author(name, spaced=True):
+    """「Wang H」/「Weiss, D.」→「Wang, H.」；中文名原样作姓。"""
+    sur, initials = split_name(name)
+    ini = initials_text(initials, spaced=spaced)
+    return f"{sur}, {ini}".strip().rstrip(",") if ini else sur
+
+
+def author_list(names, two_sep=", & ", many_sep=", & ", spaced=True):
+    """按样式连接符拼作者串；two_sep/many_sep 区分两名与三名以上的写法。"""
+    names = [n for n in names if n]
+    if not names:
+        return ""
+    parts = [author(n, spaced=spaced) for n in names]
+    if len(parts) == 1:
+        return parts[0]
+    if len(parts) == 2:
+        return parts[0] + two_sep + parts[1]
+    return ", ".join(parts[:-1]) + many_sep + parts[-1]
 
 
 def year_of(entry):

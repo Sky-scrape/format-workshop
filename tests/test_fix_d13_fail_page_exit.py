@@ -35,7 +35,7 @@ def test_retry_reloads_the_app_url(monkeypatch):
     bridge._window = win
 
     assert bridge.retry() == {"ok": True}
-    assert seen == [(win, "http://127.0.0.1/")]
+    assert seen == [(win, "http://127.0.0.1/workspace")]
 
 
 def test_retry_without_a_window_reports_instead_of_raising(monkeypatch):

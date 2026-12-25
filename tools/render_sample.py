@@ -154,7 +154,7 @@ def build(rules, out_path):
 
     doc = Document()
 
-    # 页面设置遍历全部节（F32）：只设 sections[0] 的话，分节符造出的其余节
+    # 页面设置遍历全部节：只设 sections[0] 的话，分节符造出的其余节
     # 保持 Word 默认版面。样板虽从空白文档生成（正常单节），遍历姿势与
     # render_from_ir 的页面设置保持同一，多节也不漏。
     for sec in doc.sections:
@@ -224,8 +224,7 @@ def build(rules, out_path):
                  size=au_tp["size_pt"], align=au_tp.get("align", "center"), line=au_line)
 
     # ---------- 作者单位 ----------
-    # 此前样板只渲染英文单位，中文刊的 typography.affiliations 一直画不出来
-    # （§16.6 同类问题：规则集声明了、渲染器不消费，样板与规则集漂移）
+    # 中文单位读 typography.affiliations，未声明则不渲染
     aff_blk_zh = next((b for b in rules["blocks"]
                        if b["type"] == "affiliations" and b.get("lang") != "en"), None)
     aff_tp_zh = tp.get("affiliations")
@@ -257,8 +256,7 @@ def build(rules, out_path):
              size=ab_tp["size_pt"], align="both", line=LINE, indent_chars=indent)
 
     # 号段（DOI、中图分类号、文献标识码、文章编号）在多数刊里是小字号、黑体，
-    # 与正文不同。此前样板统一按正文样式画，凡规则集写了 typography.classification
-    # 的刊都会与规则集漂移（§16.6）。这里改为读该键，缺省才退回正文样式。
+    # 与正文不同。号段样式读 typography.classification，未声明才退回正文样式。
     code_tp = tp.get("classification") or {}
     code_cn = code_tp.get("font_cn") or body["font_cn"]
     code_latin = code_tp.get("font_latin") or body.get("font_latin")
@@ -297,9 +295,11 @@ def build(rules, out_path):
     body_pos = next((i for i, b in enumerate(rules["blocks"]) if b["type"] == "body"), 10**6)
 
     def en_cls_line(blk):
+        # 英文 JEL 行与中文号段行同为小字号分类号：规则集声明了
+        # typography.classification 就按它排，未声明才退回正文样式。
         add_para(doc, (blk.get("label") or "JEL: ") + ", ".join(smp.get("jel") or ["F13", "F14"]),
-                 cn=body["font_cn"], latin=body["font_latin"], size=body["size_pt"],
-                 align="both", line=LINE, indent_chars=indent)
+                 cn=code_cn, latin=code_latin, size=code_size,
+                 align="both", line=code_line, indent_chars=indent)
 
     for i, blk in enumerate(rules["blocks"]):
         if blk["type"] == "classification_code" and blk.get("lang") == "en" and i < body_pos:
@@ -307,7 +307,6 @@ def build(rules, out_path):
 
     # 英文四件套的位置由 blocks 顺序决定：排在正文之前（中英文摘要同置首页，如统计研究、
     # 财经研究）就紧跟中文摘要；排在正文之后（世界经济、财贸经济、经济管理）就落到文末。
-    # 此前一律追加在末尾，凡是首页并排的刊，样板都会把英文部分错放到参考文献之后。
     en_idx = [i for i, b in enumerate(rules["blocks"])
               if b.get("lang") == "en" and b["type"] in ("title", "authors", "abstract", "keywords")]
     en_before_body = bool(en_idx) and min(en_idx) < body_pos

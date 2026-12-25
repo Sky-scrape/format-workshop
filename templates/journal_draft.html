@@ -15,11 +15,12 @@
 .card h2{font-size:var(--fs-body);margin:0 0 4px}
 .card p.hint{font-size:var(--fs-aux);color:var(--ink3);margin:0 0 14px;line-height:1.8}
 table{width:100%;border-collapse:collapse;font-size:var(--fs-body)}
-th{text-align:left;font-weight:500;color:var(--ink3);font-size:var(--fs-aux);padding:8px 10px;border-bottom:1px solid var(--line);background:var(--soft)}
-td{padding:9px 10px;border-bottom:1px solid var(--line2);vertical-align:top;line-height:1.7}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+th{text-align:left;font-weight:500;color:var(--ink3);font-size:var(--fs-aux);padding:8px 10px;border-bottom:1px solid var(--line);background:var(--soft);white-space:nowrap}
+td{padding:9px 10px;border-bottom:1px solid var(--line2);vertical-align:top;line-height:1.7;overflow-wrap:anywhere;word-break:break-word}
 tr:last-child td{border-bottom:0}
 td.k{color:var(--ink2);white-space:nowrap;width:150px}
-td.v{font-weight:500;width:150px}
+td.v{font-weight:500;min-width:110px;max-width:260px}
 td.q{color:var(--ink3);font-size:var(--fs-aux)}
 td.q em{color:#8a6626;font-style:normal;background:var(--gold-bg);padding:1px 4px;border-radius:3px}
 .flash{font-size:var(--fs-body);border-radius:9px;padding:11px 14px;margin-bottom:16px;line-height:1.8}
@@ -88,7 +89,7 @@ line-height:1.6;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;
     <div class="kpi"><strong>{{ report.errors|length }}</strong><span>阻断性错误</span></div>
   </div>
 
-  {# 失败页既没有 OCR 文本也没有文字层内容（F6-7）：只有真有 OCR 文本时
+  {# 失败页既没有 OCR 文本也没有文字层内容：只有真有 OCR 文本时
      才亮「OCR 警示」黄档，纯失败场景交给下方失败红档 #}
   {% if ext.text_method == 'ocr' or (ext.text_method == 'mixed' and ext.ocr_pages) %}
   <div class="flash warn"><strong>这份稿约是扫描件，文字由 OCR 识别。</strong>
@@ -128,7 +129,7 @@ line-height:1.6;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;
   {% endif %}
 
   {% if ext.ocr_low_text_pages %}
-  {# 低文字层 ≠ 失败（F51）：扫描页可能已由 OCR 补上，也可能真是页眉页码
+  {# 低文字层 ≠ 失败：扫描页可能已由 OCR 补上，也可能真是页眉页码
      凑数的旁路页——只提示人工核对，不替人下结论，所以用黄档不用红档。 #}
   <div class="flash warn"><strong>第 {{ ext.ocr_low_text_pages|map(attribute='page')|join('、') }} 页文字层异常少。</strong>
     这几页可能<strong>漏取了内容</strong>（扫描页或页眉页码类旁路页）——请对照原 PDF 核对这几页是否都参与了抽取。</div>
@@ -138,6 +139,7 @@ line-height:1.6;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;
     <h2>从稿约里读到的</h2>
     <p class="hint">每条右侧是原稿片段，你可以直接拿去比对。值不对就说明模型读错了这一句；也可以在下面的手工修正表单里直接改。</p>
     {% if evidence %}
+    <div class="table-wrap">
     <table>
       <thead><tr><th>字段</th><th>抽取值</th><th>原文依据</th></tr></thead>
       <tbody>
@@ -150,6 +152,7 @@ line-height:1.6;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;
       {% endfor %}
       </tbody>
     </table>
+    </div>
     {% else %}
     <p class="hint" style="margin:0">一项都没抽到。稿约可能写得比较笼统，也可能是手工建库模式——直接在下面的表单里按稿约填写即可。</p>
     {% endif %}
@@ -166,6 +169,7 @@ line-height:1.6;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;
       {% for section, items in inherited|groupby('section') %}
       <details {{ 'open' if inherited|length < 12 }}>
         <summary>{{ section }} <span class="badge">{{ items|length }}</span> ← 来自基线刊</summary>
+        <div class="table-wrap">
         <table>
           <thead><tr><th>字段</th><th>当前值</th></tr></thead>
           <tbody>
@@ -175,6 +179,7 @@ line-height:1.6;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;
           {% endfor %}
           </tbody>
         </table>
+        </div>
       </details>
       {% endfor %}
     </details>
@@ -186,6 +191,7 @@ line-height:1.6;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;
     这些值不再计入「沿用基线」，下面按字段列出当前值与修正前的值；保存后会重新校验。</div>
   <div class="card">
     <h2>手工修正记录</h2>
+    <div class="table-wrap">
     <table>
       <thead><tr><th>字段</th><th>当前值</th><th>修正前</th><th>依据</th></tr></thead>
       <tbody>
@@ -199,6 +205,7 @@ line-height:1.6;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;
       {% endfor %}
       </tbody>
     </table>
+    </div>
   </div>
   {% endif %}
 
@@ -346,4 +353,24 @@ line-height:1.6;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;
     </form>
   </div>
 </div>
+{% endblock %}
+{% block script %}
+<script>
+(() => {
+  const forms = [...document.querySelectorAll('form[action$="/edit"]')];
+  const dirty = new WeakSet();
+  forms.forEach(f => {
+    f.addEventListener('input', () => dirty.add(f));
+    f.addEventListener('change', () => dirty.add(f));
+    f.addEventListener('submit', e => {
+      const other = forms.find(x => x !== f && dirty.has(x));
+      if (other && !confirm('另一块表单还有未保存的改动，继续提交本表单会刷新页面并丢失另一块的未保存内容，确定继续吗？')) {
+        e.preventDefault();
+      }
+    });
+  });
+  const err = document.querySelector('.flash.bad');
+  if (err) err.scrollIntoView({behavior: 'smooth', block: 'center'});
+})();
+</script>
 {% endblock %}

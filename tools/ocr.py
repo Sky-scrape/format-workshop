@@ -34,7 +34,7 @@ DEFAULT_DPI = 300
 # 一页有效字符（去空白）少于此数，判为"正文是图"，该页走 OCR。
 # 20 是经验值：页眉页脚通常十几个字，不足以拼出稿约要求。
 MIN_CHARS_PER_PAGE = 20
-# 文字层「异常少」的下限（F51）：介于 20 与它之间的页不会触发 OCR（20 字
+# 文字层「异常少」的下限：介于 20 与它之间的页不会触发 OCR（20 字
 # 阈值的旁路——正文是图、只有页眉页码有文字层的扫描页会静默丢内容）。
 # 不强行 OCR，只按页记录字符数供复核，CLI 打警告让人工核对。
 LOW_TEXT_CHARS = 200
@@ -217,7 +217,7 @@ def failure_warnings(meta):
 
 
 def low_text_warnings(meta):
-    """把「文字层异常少的页」转成人读的警告句（F51）。
+    """把「文字层异常少的页」转成人读的警告句。
 
     与 failure_warnings 分开：低文字层不等于失败——扫描页可能已由 OCR 补上，
     也可能真是页眉页码凑数的旁路，只能提示人工核对，不能替人下结论。
@@ -240,8 +240,8 @@ def extract_pdf_text(path, *, dpi=DEFAULT_DPI, max_chars=24000, log=None):
 
     meta.ocr_failed_pages 逐页记录识别失败（含原因）——失败页的内容是静默
     丢失的，上游必须有机会知道并报警，而不是拿到一份看似完整的文本。
-    meta.ocr_low_text_pages 逐页记录文字层字符数 < LOW_TEXT_CHARS 的页
-    （F51）：20 字阈值之上有旁路（正文是图、页眉页码凑够了 20 字的扫描页
+    meta.ocr_low_text_pages 逐页记录文字层字符数 < LOW_TEXT_CHARS 的页：
+    20 字阈值之上有旁路（正文是图、页眉页码凑够了 20 字的扫描页
     会跳过 OCR），这些页列出来供复核，不强行 OCR。
     """
     import fitz

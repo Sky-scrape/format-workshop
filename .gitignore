@@ -86,3 +86,9 @@ config/tray-hint.flag
 # pytest --basetemp 临时产物（bt_<标记>/，见 tools/build_portable.py 的排除规则）
 bt_*/
 tools/installer/installer-gen.iss
+
+# 参赛提交材料（个人投稿材料，不进公开仓库与分发包）
+参赛材料/
+
+# 参赛提交材料（个人投稿材料，不进公开仓库与分发包）
+参赛材料/

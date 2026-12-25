@@ -15,12 +15,16 @@ WebView2 的 deferral 负责等它完成，界面线程不被慢请求（解析�
     python desktop.py                   # 同前，但控制台日志可见
 """
 
+import contextlib
 import io
 import json
 import os
+import re
+import shutil
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -34,6 +38,19 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import app_paths        # noqa: E402  只读安装时把窗口状态/日志落到用户目录
+import desktop_win32    # noqa: E402  Win32 窗口控制、单实例与几何记忆
+import desktop_wsgi     # noqa: E402  进程内 WSGI 适配与启动/失败页
+from desktop_win32 import (  # noqa: E402
+    _find_window,
+    current_geometry,
+    fit_to_work_area,
+    tint_title_bar,
+)
+from desktop_wsgi import (  # noqa: E402
+    FAIL,
+    SPLASH,
+    response_header_text,
+)
 
 # 站内页面的虚拟主机：请求不出进程，由下面的 WSGI 桥直接应答。不带端口，
 # 页面里的相对链接、重定向与 request.host 都按 http://127.0.0.1 走。
@@ -53,7 +70,7 @@ def cfg_file():
 
     import 时解析 data_root() 可能两处候选都不可写、当场抛 OSError——模块
     顶层一旦抛，__main__ 的 log_exc 兜底还没进 try，pythonw 下双击即静默
-    消失，desktop.log 零痕迹（连日志都落不了，正是 D-02 要消灭的形态）。
+    消失，desktop.log 零痕迹。
     测试显式替换 desktop.CFG 的口径不变：非 None 直接用，None 才动态解析。
     """
     if CFG is not None:
@@ -65,9 +82,9 @@ def cfg_file():
 def log_line(text):
     """往 outputs/desktop.log 追加一行（带时间戳）；写不进就放弃，不抛。
 
-    壳进程跑在 pythonw 下没有控制台，任何异常不落盘就是零痕迹；启动链路
-    曾是全零日志——install_engine 失败、请求处理失败、窗口几何保存失败都
-    静默（D-02）。FAIL 页让用户来查这个文件，它必须真的有内容。
+    壳进程跑在 pythonw 下没有控制台，install_engine 失败、请求处理失败、
+    窗口几何保存失败这类异常不落盘就是零痕迹；FAIL 页让用户来查这个
+    文件，它必须真的有内容。
     """
     try:
         (data_root() / "outputs").mkdir(parents=True, exist_ok=True)
@@ -76,14 +93,12 @@ def log_line(text):
     except Exception:                    # noqa: BLE001
         # 数据目录两处候选都不可写时 desktop.log 本身就落不了——主兜底再
         # 兜一层：%TEMP%（用户目录总可写）留同款时间戳一行，异常链至少有
-        # 一处可查，绝不回到零痕迹形态（D-02）。
-        try:
+        # 一处可查，绝不回到零痕迹形态。
+        with contextlib.suppress(Exception):
             import tempfile
             with (Path(tempfile.gettempdir()) / "格式工坊-诊断.log").open(
                     "a", encoding="utf-8", errors="replace") as f:
                 f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {text}\n")
-        except Exception:                # noqa: BLE001
-            pass
 
 
 def log_exc(context, extra=""):
@@ -97,12 +112,9 @@ def log_exc(context, extra=""):
 def close_action():
     """× 按钮的行为，读 config/close.json：exit（默认）| tray。
 
-    收敛后的两种语义（D-05，settings.html 同口径）：exit 下点 × 即退出，
+    收敛后的两种语义（settings.html 同口径）：exit 下点 × 即退出，
     转换进行中会先弹确认（见 confirm_exit_on_close）；tray 下点 × 驻留
-    托盘（图标不就绪时不驻留，见 Tray.on_closing）。曾经承诺的「三选
-    对话框（最小化/直接关闭/取消）」从未可达——ask_on_close 只被
-    on_closing 调，而 on_closing 只在 tray 模式注册，默认路径没有订阅者，
-    已随死代码一并删除。
+    托盘（图标不就绪时不驻留，见 Tray.on_closing）。
     """
     try:
         d = json.loads((data_root() / "config" / "close.json").read_text(encoding="utf-8"))
@@ -116,7 +128,7 @@ def conversion_busy():
 
     转换同步跑在请求线程（壳里即 WSGI 桥的 work 线程）：默认路径关窗后
     reap 会 os._exit(0) 硬杀整进程，等几十秒的成果只剩半截 job 目录——
-    关窗前必须先问一句引擎忙不忙（D-05）。引擎没起来（启动页阶段）不算忙。
+    关窗前必须先问一句引擎忙不忙。引擎没起来（启动页阶段）不算忙。
     """
     eng = _ENGINE
     if eng is None:
@@ -149,19 +161,20 @@ def _confirm_interrupt_box():
 
 
 def confirm_exit_on_close():
-    """exit 模式的 closing 处理：忙时先确认，闲时即关即退（D-05）。"""
+    """exit 模式的 closing 处理：忙时先确认，闲时即关即退。"""
     if conversion_busy():
         return _confirm_interrupt_box()
     return True
 
 
 def warn_tray_dead():
-    """托盘不可用时的原生告知：程序将退出，而不是藏进空气里（D-11）。"""
+    """托盘不可用时的原生告知：程序将退出，而不是藏进空气里。"""
     if os.name != "nt":
         return
     import ctypes
     MB_OK = 0x0
     MB_ICONWARNING = 0x30
+    MB_TOPMOST = 0x40000
     ctypes.windll.user32.MessageBoxW(
         0, "托盘图标不可用，程序将退出。\n"
            "可在「设置」里把关窗行为改回「关闭窗口即退出」。",
@@ -171,197 +184,38 @@ def warn_tray_dead():
 # ---------------------------------------------------------------- 单实例
 # 窗口标题按版本区分：使用版与开发版可能同时开在桌面上，单实例检查按标题
 # 精确匹配——同名会互相把对方认成自己（dist 壳启动时撞上源码壳的窗口就
-# 退出，还以为已经聚焦了自己的），这是实测踩过的坑。
+# 退出，还以为已经聚焦了自己的）。
 def window_title():
     suffix = " · 开发版" if (ROOT / ".venv").is_dir() else ""
     return f"格式工坊{suffix}"
 
 
-# ---------------------------------------------------------------- 标题栏融色
-def tint_title_bar(hwnd, timeout=5.0):
-    """把系统标题栏刷成页面顶栏色（DWMWA_CAPTION_COLOR，Win10 1806+/11）。
-
-    为什么不 frameless 自绘：拖动、双击最大化、Win+方向键、窗口阴影、系统
-    动画全是系统白送的，自绘要逐个兜回来。DWM 刷色零交互代价——只是把那条
-    灰黑系统栏换成与页面同源的底色，视觉上「融」进网页顶栏。
-
-    颜色取 base.html :root 的 --surface(#fff) 与 --ink(#18332e)：标题栏白底、
-    墨绿字，与顶栏浑然一体。Windows 老于 1806 时 DWM 调用静默无效，不影响
-    启动（那台机器看到原色标题栏，仅此而已）。
-    """
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            import ctypes
-            user32 = ctypes.windll.user32
-            # 窗口刚创建时句柄有效但 DWM 属性可能不生效，重试几次
-            if not user32.IsWindow(hwnd):
-                time.sleep(0.2)
-                continue
-
-            def color_int(rgb_hex):
-                r, g, b = (int(rgb_hex[i:i + 2], 16) for i in (1, 3, 5))
-                return r | (g << 8) | (b << 16)     # COLORREF 是 0x00BBGGRR
-
-            surface = color_int("#ffffff")          # --surface
-            ink = color_int("#18332e")              # --ink
-            dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
-            for attr, val in ((35, surface),       # DWMWA_CAPTION_COLOR
-                              (36, ink),           # DWMWA_TEXT_COLOR
-                              (34, surface)):      # DWMWA_BORDER_COLOR
-                dwm(int(hwnd), attr, ctypes.byref(ctypes.c_int(val)), 4)
-            return True
-        except Exception:            # noqa: BLE001
-            time.sleep(0.2)
-    return False
-
-
-def _find_window(title):
-    """FindWindowW 按标题精确找顶层窗口，找到返回 True。"""
-    import ctypes
-    return bool(ctypes.windll.user32.FindWindowW(None, title))
-
-
+# ---------------------------------------------------------------- 窗口控制与记忆（薄封装，核心见 tools/desktop_win32.py）
 def focus_existing():
-    """已有本版壳窗口就带到前台并返回 True——exe 连点两下不该开两个窗。
-
-    用窗口标题精确匹配（FindWindowW），不查进程/端口：同目录两个版本
-    可能同时在跑，只有标题能区分是谁的窗口。
-    """
-    if os.name != "nt":
-        return False
-    import ctypes
-    title = window_title()
-    hwnd = ctypes.windll.user32.FindWindowW(None, title)
-    if not hwnd:
-        return False
-    user32 = ctypes.windll.user32
-    user32.ShowWindow(hwnd, 9)          # SW_RESTORE：最小化时还原
-    user32.SetForegroundWindow(hwnd)
-    return True
+    return desktop_win32.focus_existing(window_title())
 
 
 def _mutex_name():
-    """互斥量名与窗口标题同源（带「 · 开发版」后缀）：使用版与开发版并存
-    时互不锁——与标题检查同一个坑（见 window_title 注释）。Local\\ 前缀把
-    名字圈在本登录会话里，同机多用户各开各的互不干扰。"""
     return "Local\\" + window_title()
 
 
 def claim_single_instance(name=None):
-    """命名互斥量做单实例闸：新建成功返回 True，已存在返回 False。
-
-    标题查询挡不住竞态：FindWindowW 发生在原生窗口创建之前（要等
-    webview.start），连点两下两个进程都查不到对方窗口就都继续跑。互斥量
-    创建即判定，没有竞态窗口；句柄不关，进程存活期由内核持有，退出（含
-    os._exit）即释放，不会留下死锁。name 参数给测试传专名验证机制，不碰
-    真名。互斥量建不出来（权限等罕见情形，last error 不是 0/183）退回
-    标题检查：宁可有旧竞态，也不把第二个实例挡在门外还聚焦不到旧窗。
-    """
-    if os.name != "nt":
-        return True                     # 非 Windows 没有互斥量，标题检查兜底
-    import ctypes
-    ERROR_ALREADY_EXISTS = 183
-    ctypes.windll.kernel32.CreateMutexW(None, False, name or _mutex_name())
-    err = ctypes.GetLastError()
-    if err == 0:
-        return True                     # 新建：本进程是第一个实例
-    if err == ERROR_ALREADY_EXISTS:
-        return False                    # 同名互斥量已在：另一个实例在跑
-    return not _find_window(window_title())
+    return desktop_win32.claim_single_instance(
+        window_title(), name=name or _mutex_name(), find_window_fn=_find_window)
 
 
-# ---------------------------------------------------------------- 窗口记忆
 _GEOMETRY_SAVED = False
 
 
 def load_window_state():
-    """只记尺寸，不记位置：位置每次交给 Windows 居中级联（SHELLPOS）。
-
-    「记住位置」在小屏单屏机上弊大于利——恢复出来的旧位置永远不如居中
-    舒服，还出过「副屏拔掉后窗口落在屏幕外」的事故（已修过一轮越界校验，
-    但校验放行的合法旧位置照样贴角落）。Windows 的级联规则自己会把连续
-    打开的窗口排得整整齐齐，比记忆可靠。
-    """
-    try:
-        d = json.loads(cfg_file().read_text(encoding="utf-8"))
-        w, h = int(d.get("w", 0)), int(d.get("h", 0))
-        if 500 <= w <= 8000 and 400 <= h <= 4000:
-            return {"w": w, "h": h, "maximized": bool(d.get("maximized"))}
-    except Exception:                    # noqa: BLE001
-        pass
-    return {}
-
-
-def fit_to_work_area(w, h):
-    """窗口尺寸钳制到主屏工作区：默认 1280x860 在 1280x800 的屏上底/右被
-    裁掉（复测实测）；来自更大屏幕的记忆尺寸（拔副屏、换分辨率）同样越界。
-    工作区不含任务栏；留 32px 余量是给 Windows 居中级联的——贴满工作区的
-    窗口被级联一推就出屏。取不到工作区（SPI 失败/异常）按原值放行，宁可
-    维持旧行为也不瞎猜。实际生效尺寸还受 min_size 托底，这里不必复刻。
-    """
-    if os.name != "nt":
-        return w, h
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        rect = wintypes.RECT()
-        # SPI_GETWORKAREA：主屏工作区。开窗不传 x/y、由系统居中级联，
-        # 窗口落在主屏，主屏工作区就是唯一需要迁就的参照。
-        ok = ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)
-        work_w = int(rect.right) - int(rect.left)
-        work_h = int(rect.bottom) - int(rect.top)
-        if not ok or work_w <= 0 or work_h <= 0:
-            return w, h
-        return max(1, min(int(w), work_w - 32)), max(1, min(int(h), work_h - 32))
-    except Exception:                    # noqa: BLE001
-        return w, h
-
-
-def current_geometry(window):
-    """closing 时刻的窗口几何：宽高趁窗口活着取，最大化用 IsZoomed 实测。
-
-    pywebview 6.2.1 的 winforms on_close 先 del BrowserView.instances[uid]
-    再 set closed——在 closed/reap 里读 window.width 是对已销毁实例实时
-    解包 get_size 的 None，必抛 TypeError（D-01）；而 maximized 是构造参数
-    不是实时状态，存它只会记到启动值，改从原生窗口的 IsZoomed 取。
-    """
-    try:
-        w, h = int(window.width), int(window.height)
-    except Exception:                    # noqa: BLE001
-        return None
-    maximized = False
-    if os.name == "nt":
-        try:
-            import ctypes
-            native = getattr(window, "native", None)
-            hwnd = int(native.Handle.ToInt64()) if native is not None else 0
-            if hwnd:
-                maximized = bool(ctypes.windll.user32.IsZoomed(hwnd))
-        except Exception:                # noqa: BLE001
-            pass
-    return {"w": w, "h": h, "maximized": maximized}
+    return desktop_win32.load_window_state(cfg_file())
 
 
 def save_window_state(window):
-    """窗口尺寸记忆落盘。必须在窗口存活期调用（closing 时实例未注销）：
-    旧调用点 closed/reap 都在 FormClosed 之后，width 抛 TypeError 被裸
-    except 吞掉，尺寸记忆因此从未落盘过（D-01）。原子写（D-14），失败落
-    desktop.log——静默丢的话「下次还是这个尺寸」悄悄失效，查都没处查。
-    """
     global _GEOMETRY_SAVED
-    geo = current_geometry(window)
-    if geo is None:
-        log_line("save_window_state：窗口已销毁，宽高取不到，几何不保存"
-                 "（几何保存应挂在 closing 上）")
-        return
-    try:
-        import atomic_io
-        atomic_io.write_text(cfg_file(), json.dumps(geo, ensure_ascii=False))
+    if desktop_win32.save_window_state(
+            window, cfg_file(), log_line, geometry_fn=current_geometry):
         _GEOMETRY_SAVED = True
-    except Exception as e:               # noqa: BLE001
-        log_line(f"save_window_state failed: {e!r}")
 
 
 # ---------------------------------------------------------------- 进程内引擎
@@ -369,6 +223,9 @@ _ENGINE = None
 _ENGINE_LOCK = threading.Lock()
 _ENGINE_INSTALLED = set()
 _INSTALL_LOCK = threading.Lock()
+_REQUEST_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="wsgi")
+_HEX12_RE = re.compile(r"^[0-9a-f]{12}$")
+_JID_RE = re.compile(r"^[a-z0-9_]{2,24}$")
 
 
 def engine():
@@ -376,9 +233,9 @@ def engine():
 
     应用以 WSGI 可调用对象跑在壳进程里——没有监听 socket，也就没有端口。
     初始化走 app.init_app() 的同一份引导（建目录、清过期任务、装日志、装
-    生命周期钩子）：壳曾手抄前三步、漏掉 install_lifecycle_hooks——壳进程
-    同住 pythonnet/WebView2 COM、WSGI 与编排 Office 的线程，是原生崩溃
-    高发处，faulthandler/crash.log/心跳缺了就是 pythonw 静默消失（D-07）。
+    生命周期钩子）：壳进程同住 pythonnet/WebView2 COM、WSGI 与编排
+    Office 的线程，是原生崩溃高发处，faulthandler/crash.log/心跳缺了就是
+    pythonw 静默消失。
     日志落 outputs/desktop.log，server.log 留给监听端口的服务模式——两个
     进程各持 RotatingFileHandler 写同一文件，轮转 rename 在 Windows 上互踩。
     信号处理只在主线程装得上（引导线程里 ValueError 被钩子吞掉），壳拿到
@@ -394,78 +251,9 @@ def engine():
 
 
 def wsgi_call(method, uri, headers=None, body=b""):
-    """把一次浏览器请求交给进程内 Flask，返回 (code, reason, headers, payload)。
-
-    入参与返回值都是纯 Python 类型，可在任意线程调用；只有把结果交给
-    WebView2 的那一步必须回 UI 线程（CoreWebView2 的 COM 约束）。
-    """
-    from urllib.parse import unquote_to_bytes, urlsplit
-
-    parts = urlsplit(uri)
-    environ = {
-        "REQUEST_METHOD": method,
-        "SCRIPT_NAME": "",
-        "PATH_INFO": unquote_to_bytes(parts.path).decode("latin-1"),
-        "QUERY_STRING": parts.query,
-        "SERVER_NAME": LOCAL_HOST,
-        "SERVER_PORT": "80",
-        "SERVER_PROTOCOL": "HTTP/1.1",
-        "REMOTE_ADDR": LOCAL_HOST,
-        "wsgi.version": (1, 0),
-        "wsgi.url_scheme": "http",
-        "wsgi.input": io.BytesIO(body),
-        "wsgi.errors": sys.stderr or io.StringIO(),
-        "wsgi.multithread": True,
-        "wsgi.multiprocess": False,
-        "wsgi.run_once": False,
-    }
-    for key, value in (headers or {}).items():
-        name = key.upper().replace("-", "_")
-        if name in ("CONTENT_TYPE", "CONTENT_LENGTH"):
-            environ[name] = value
-        elif name == "HOST":
-            environ["HTTP_HOST"] = value
-        else:
-            environ["HTTP_" + name] = value
-    environ.setdefault("HTTP_HOST", LOCAL_HOST)
-    if "CONTENT_LENGTH" not in environ and body:
-        environ["CONTENT_LENGTH"] = str(len(body))
-
-    captured = {}
-
-    def start_response(status, resp_headers, exc_info=None):
-        captured["status"] = status
-        captured["headers"] = resp_headers
-
-    chunks = engine().app(environ, start_response)
-    payload = b"".join(chunks)
-    if hasattr(chunks, "close"):
-        chunks.close()
-    status = captured.get("status", "500 Internal Server Error")
-    code_text, _, reason = status.partition(" ")
-    return int(code_text), reason or "OK", captured.get("headers", []), payload
-
-
-def response_header_text(headers, length, method):
-    """WSGI 响应头 → WebView2 的 CRLF 文本；长度按实际字节重算。
-
-    HEAD 没有 body，但 Content-Length 必须保留 Flask 声明的真实长度，
-    否则 WebView2 会按 0 处理（静态文件的 HEAD 探测会失真）。
-    """
-    lines, declared = [], None
-    for key, value in headers:
-        name = key.lower()
-        if name in ("transfer-encoding", "connection"):
-            continue
-        if name == "content-length":
-            declared = value
-            continue
-        lines.append(f"{key}: {value}")
-    if method == "HEAD" and declared is not None:
-        lines.append(f"Content-Length: {declared}")
-    else:
-        lines.append(f"Content-Length: {length}")
-    return "\r\n".join(lines) + "\r\n"
+    """薄封装：把一次浏览器请求交给进程内 Flask（核心实现见 tools/desktop_wsgi.py）。"""
+    return desktop_wsgi.wsgi_call(
+        engine, LOCAL_HOST, method, uri, headers=headers, body=body)
 
 
 def install_engine(window, timeout=25):
@@ -475,7 +263,7 @@ def install_engine(window, timeout=25):
     在后台线程跑，跑完再回 UI 线程设置响应并 Complete deferral——解析、
     转换这类慢请求只占一个工作线程，界面不会被冻住。
 
-    重试必须幂等（D-02）：Invoke 是投递到 UI 线程的异步动作，UI 线程繁忙
+    重试必须幂等：Invoke 是投递到 UI 线程的异步动作，UI 线程繁忙
     时下一个 install() 会在上一个生效前排入队列，不查「已装过」就无条件
     AddWebResourceRequestedFilter + WebResourceRequested += 会装出双处理器，
     站内请求被处理两遍——install() 开头先看 state["ok"]，上一个成功了就
@@ -502,13 +290,13 @@ def install_engine(window, timeout=25):
     # 失败归因现场：放弃时只写「未就绪」分不清三件事——Invoke 根本投不进
     # UI 线程、控件还没挂上 webview、还是 CoreWebView2 一直是 None。三路各
     # 记各的阶段，循环里累计尝试次数与最后一次 Invoke 异常，放弃落盘时一并
-    # 输出（早间 install_engine 放弃未归因就卡在这里）。
+    # 输出。
     state = {"attempts": 0, "invoke_errors": 0, "last_invoke_error": None,
              "stage": "init"}
 
     def install():
         if state.get("ok"):
-            return                       # 重试幂等：上一个已装好（D-02）
+            return                       # 重试幂等：上一个已装好
         try:
             web = getattr(native, "webview", None)
             if web is None:
@@ -529,6 +317,7 @@ def install_engine(window, timeout=25):
                 headers = {str(h.Key): str(h.Value)
                            for h in req.Headers.GetEnumerator()}
                 body = b""
+                ms = None
                 try:
                     if req.Content is not None:
                         import System
@@ -537,6 +326,10 @@ def install_engine(window, timeout=25):
                         body = bytes(ms.ToArray())
                 except Exception:        # noqa: BLE001
                     body = b""
+                finally:
+                    if ms is not None and hasattr(ms, "Dispose"):
+                        with contextlib.suppress(Exception):
+                            ms.Dispose()
                 deferral = args.GetDeferral()
 
                 def work():
@@ -547,6 +340,7 @@ def install_engine(window, timeout=25):
                             resp_headers, len(payload), method)
 
                         def apply():
+                            stream = None
                             try:
                                 import System
                                 stream = System.IO.MemoryStream(payload)
@@ -558,14 +352,12 @@ def install_engine(window, timeout=25):
                         native.Invoke(Action(apply))
                     except Exception:    # noqa: BLE001
                         # 只补 Complete 用户看到的是 WebView2 原生错误页，
-                        # desktop.log 必须留下一笔才能回溯（D-02）
+                        # desktop.log 必须留下一笔才能回溯
                         log_exc("请求处理失败", uri)
-                        try:
+                        with contextlib.suppress(Exception):
                             native.Invoke(Action(lambda: deferral.Complete()))
-                        except Exception:    # noqa: BLE001
-                            pass
 
-                threading.Thread(target=work, daemon=True).start()
+                _REQUEST_POOL.submit(work)
 
             core.WebResourceRequested += on_request
             state["ok"] = True
@@ -663,6 +455,7 @@ class ShellBridge:
         # 必须用下划线属性：pywebview 注入 JS API 时会递归暴露公开属性，
         # 公共名 window 会让它顺着 window.native → WinForms 无限下钻而卡死。
         self._window = window
+        self._allowed_folders = set()
 
     def _owner(self):
         # 已知发起窗口就不必 import webview（失败页重试时它总在，但惰性
@@ -724,7 +517,7 @@ class ShellBridge:
     def save_as(self, url_path):
         import webview
         try:
-            if not url_path.startswith("/"):
+            if not isinstance(url_path, str) or not url_path.startswith("/") or url_path.startswith("//"):
                 return {"ok": False, "message": "路径不合法"}
             data, name = self._fetch(url_path)
             owner = self._owner()
@@ -733,9 +526,9 @@ class ShellBridge:
             target = owner.create_file_dialog(
                 webview.SAVE_DIALOG, save_filename=name)
             # 返回形状按版本分叉：6.x 是 1-元组（winforms.py「A tuple of
-            # selected files」），5.x 是 str，取消统一 falsy（None）。requirements
-            # 曾对 pywebview 只写了 >=5 无上限，便携包实际捆的就是 6.x——两种
-            # 契约都接住，否则每次另存为都在 Path(元组) 上抛 TypeError。
+            # selected files」），5.x 是 str，取消统一 falsy（None）。便携包
+            # 实际捆的就是 6.x——两种契约都接住，否则每次另存为都在
+            # Path(元组) 上抛 TypeError。
             if isinstance(target, (tuple, list)) and target:
                 target = target[0]
             if not target:
@@ -745,25 +538,145 @@ class ShellBridge:
         except Exception as e:            # noqa: BLE001
             return {"ok": False, "message": str(e)}
 
-    def retry(self):
-        """启动失败页的「重试」：重新装载引擎并回到站内首页。
+    def _direct_export_items(self, job_id):
+        """解析本地任务目录中可直接拷贝的交付文件清单，失败返回 None 走 _fetch 兜底。"""
+        d = data_root() / "outputs" / "web" / job_id
+        meta_path = d / "meta.json"
+        if not d.is_dir() or not meta_path.is_file():
+            return None
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(meta, dict):
+            return None
+        jid = meta.get("journal") or ""
+        if not _JID_RE.match(jid):
+            return None
+        stem = meta.get("stem") or "稿件"
+        jn = meta.get("journal_name") or jid
+        items = []
+        for anonymous, field, label in (
+            (True, "docx_anon", "匿名稿"),
+            (False, "docx", "署名稿"),
+        ):
+            expected = f"manuscript.{jid}{'.anon' if anonymous else ''}.docx"
+            if meta.get(field) == expected and (d / expected).is_file():
+                items.append((d / expected, f"{stem}-{jn}-{label}.docx"))
+        for fname, rlabel in (
+            ("triage.html", "投稿体检"),
+            ("audit.html", "审计报告"),
+            ("preflight.html", "版式体检"),
+        ):
+            rp = d / fname
+            if rp.is_file():
+                items.append((rp, f"{stem}-{rlabel}-{jn}.html"))
+        if not items:
+            return None
+        folder_name = f"{stem}-{jn}-{time.strftime('%Y%m%d')}"
+        return items, folder_name
 
-        失败页曾是死胡同——文案让用户「查看日志后重试」，却没有任何重试
-        动作，只能关窗重开（D-13）。重试就是重跑 load_app_url：engine()
-        失败不会缓存，import 成功即原地换页。
+    def export_job_folder(self, job_id):
+        """把某次任务的全部交付文件一键导出到用户选择的文件夹中。"""
+        import io as _io
+        import zipfile
+        import webview
+        try:
+            if not isinstance(job_id, str) or not _HEX12_RE.match(job_id):
+                return {"ok": False, "message": "任务编号不合法"}
+            use_direct = "_fetch" not in self.__dict__ and type(self)._fetch is ShellBridge._fetch
+            direct = self._direct_export_items(job_id) if use_direct else None
+            data = None
+            zip_name = ""
+            if direct is None:
+                data, zip_name = self._fetch(f"/job/{job_id}/download/bundle")
+            owner = self._owner()
+            if owner is None:
+                return {"ok": False, "message": "窗口不存在"}
+            folder = owner.create_file_dialog(webview.FOLDER_DIALOG)
+            if isinstance(folder, (tuple, list)) and folder:
+                folder = folder[0]
+            if not folder:
+                return {"ok": False}      # 用户取消：静默
+            base = Path(folder)
+            if direct is not None:
+                items, folder_name = direct
+                stem_dir = Path(folder_name).name or f"格式工坊-{job_id}"
+                target_dir = base / stem_dir
+                target_dir.mkdir(parents=True, exist_ok=True)
+                count = 0
+                for src_path, dst_name in items:
+                    safe_name = Path(dst_name).name
+                    if not safe_name:
+                        continue
+                    shutil.copy2(src_path, target_dir / safe_name)
+                    count += 1
+            else:
+                stem_dir = Path(zip_name).stem or f"格式工坊-{job_id}"
+                target_dir = base / stem_dir
+                target_dir.mkdir(parents=True, exist_ok=True)
+                count = 0
+                with zipfile.ZipFile(_io.BytesIO(data), "r") as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        fname = Path(info.filename).name
+                        if not fname:
+                            continue
+                        (target_dir / fname).write_bytes(zf.read(info.filename))
+                        count += 1
+            with contextlib.suppress(OSError):
+                self._allowed_folders.add(str(target_dir.resolve()))
+            return {"ok": True, "dir": str(target_dir), "count": count}
+        except Exception as e:            # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def open_folder(self, folder_path):
+        """打开指定本机文件夹（仅允许已导出的白名单目录或合法任务目录）。"""
+        try:
+            if not isinstance(folder_path, str) or not folder_path.strip():
+                return {"ok": False, "message": "路径不合法"}
+            p = Path(folder_path).resolve()
+            if not p.is_dir():
+                return {"ok": False, "message": "文件夹不存在"}
+            web_root = (data_root() / "outputs" / "web").resolve()
+            allowed = (
+                str(p) in self._allowed_folders
+                or (p.parent == web_root and bool(_HEX12_RE.match(p.name)))
+            )
+            if not allowed:
+                return {"ok": False, "message": "不允许打开该目录"}
+            if os.name != "nt":
+                return {"ok": False, "message": "仅支持 Windows"}
+            os.startfile(p)               # noqa: S606
+            return {"ok": True}
+        except Exception as e:            # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def open_job_folder(self, job_id):
+        """在资源管理器中打开某个本地任务的工作目录。"""
+        if not isinstance(job_id, str) or not _HEX12_RE.match(job_id):
+            return {"ok": False, "message": "任务编号不合法"}
+        return self.open_folder(str(data_root() / "outputs" / "web" / job_id))
+
+    def retry(self):
+        """启动失败页的「重试」：重新装载引擎并回到工作台。
+
+        重试就是重跑 load_app_url：engine() 失败不会缓存，import 成功即
+        原地换页。
         """
         win = self._owner()
         if win is None:
             return {"ok": False, "message": "窗口不存在"}
-        load_app_url(win, f"{LOCAL_URL}/")
+        load_app_url(win, f"{LOCAL_URL}/workspace")
         return {"ok": True}
 
     def open_outputs(self):
         """启动失败页的「打开日志文件夹」：资源管理器定位 outputs。
 
         找日志不该要求用户懂目录结构；server.log 只在 import 成功后才创建
-        （setup_logging 在 engine() 里），import 阶段失败时按旧文案去找
-        server.log 是扑空——干脆打开整个 outputs 文件夹（D-13）。
+        （setup_logging 在 engine() 里），import 阶段失败时去找 server.log
+        是扑空——干脆打开整个 outputs 文件夹。
         """
         out = data_root() / "outputs"
         try:
@@ -775,51 +688,6 @@ class ShellBridge:
         except Exception as e:            # noqa: BLE001
             return {"ok": False, "message": str(e)}
 
-
-# ---------------------------------------------------------------- 启动页
-SPLASH = ("<!DOCTYPE html><html><head><meta charset='utf-8'></head>"
-          "<body style='margin:0'><div style='font-family:Inter,\"PingFang SC\","
-          "\"Microsoft YaHei\",sans-serif;display:grid;place-items:center;"
-          "height:100vh;background:#f4f6f3'><div style='text-align:center'>"
-          "<div style='width:44px;height:44px;margin:0 auto 18px;border-radius:12px;"
-          "background:#143b33'></div>"
-          "<div style='color:#52655f;font-size:14px'>正在启动格式工坊…</div>"
-          "</div></div></body></html>")
-
-FAIL = ("<!DOCTYPE html><html><head><meta charset='utf-8'></head>"
-        "<body style='margin:0'><div style='font-family:Inter,\"PingFang SC\","
-        "\"Microsoft YaHei\",sans-serif;max-width:560px;margin:84px auto;"
-        "padding:0 24px'>"
-        "<div style='width:44px;height:44px;margin-bottom:18px;border-radius:12px;"
-        "background:#143b33'></div>"
-        "<h2 style='color:#18332e;margin:0 0 10px'>软件启动失败</h2>"
-        "<p style='color:#52655f;font-size:14px;line-height:1.9;margin:0 0 22px'>"
-        "内置引擎没能启动。请点击重试；若反复出现，点下面第二个按钮打开 "
-        "outputs 文件夹，把里面的日志发到 GitHub Issues（地址见使用说明.md）。</p>"
-        "<div style='display:flex;gap:10px'>"
-        "<button id='retry' style='border:0;background:#176b57;color:#fff;"
-        "border-radius:9px;padding:10px 22px;font-size:14px;cursor:pointer'>重试</button>"
-        "<button id='openLogs' style='border:1px solid #c9d4cd;background:#fff;"
-        "color:#52655f;border-radius:9px;padding:10px 18px;font-size:14px;"
-        "cursor:pointer'>打开日志文件夹</button></div>"
-        "<p id='note' style='color:#9aa69f;font-size:12px;display:none;margin-top:14px'>"
-        "</p></div>"
-        "<script>"
-        "function api(name){var a=(window.pywebview&&pywebview.api)?pywebview.api:null;"
-        "if(!a)return Promise.reject(new Error('api not ready'));"
-        "return Promise.resolve(a).then(function(x){return x[name]()})}"
-        "var busy=false;"
-        "document.getElementById('retry').addEventListener('click',function(){"
-        "if(busy)return;busy=true;var b=this;b.disabled=true;b.textContent='正在重试…';"
-        "api('retry').catch(function(){b.disabled=false;b.textContent='重试';busy=false;"
-        "var n=document.getElementById('note');n.textContent='还没就绪，稍候片刻再点一次';"
-        "n.style.display='block'})});"
-        "document.getElementById('openLogs').addEventListener('click',function(){"
-        "api('open_outputs').catch(function(){var n=document.getElementById('note');"
-        "n.textContent='打不开文件夹：请手动到数据目录找 outputs（只读安装时在 %LocalAppData%\\\\格式工坊）';"
-        "n.style.display='block'})});"
-        "</script>"
-        "</body></html>")
 
 
 # ---------------------------------------------------------------- 托盘
@@ -844,73 +712,58 @@ class Tray:
 
     def show_window(self, icon=None, item=None):
         w = self.window
-        try:
+        with contextlib.suppress(Exception):
             w.show()
             w.restore()
-        except Exception:            # noqa: BLE001
-            pass
 
     def hide_to_tray(self, icon=None, item=None):
-        try:
+        with contextlib.suppress(Exception):
             self.window.hide()
-        except Exception:            # noqa: BLE001
-            pass
 
     def quit(self, icon=None, item=None):
         """真退出：窗与托盘一并收掉；引擎跟着进程走，没有后台服务可停。
 
-        转换进行中先弹与 × 同款的原生确认（D-05）：托盘菜单退出同样会经
+        转换进行中先弹与 × 同款的原生确认：托盘菜单退出同样会经
         reap 的 os._exit 带走整进程，× 有确认而这里不确认，等于留了一条
         无确认硬杀在途转换的路。拒绝则什么都不动，托盘原样驻留。
         """
         if conversion_busy() and not _confirm_interrupt_box():
             return
         self.quitting = True
-        save_window_state(self.window)   # destroy 前窗口还活着（D-01）
-        try:
+        save_window_state(self.window)   # destroy 前窗口还活着
+        with contextlib.suppress(Exception):
             self.window.destroy()
-        except Exception:            # noqa: BLE001
-            pass
         if self.icon:
-            try:
+            with contextlib.suppress(Exception):
                 self.icon.stop()
-            except Exception:        # noqa: BLE001
-                pass
 
     def on_closing(self):
-        """tray 模式的 closing：驻留托盘；图标不就绪就不驻留（D-11）。
+        """tray 模式的 closing：驻留托盘；图标不就绪就不驻留。
 
         本处理器只在托盘模式注册（Tray.run ← start_tray ← main 的 tray
         分支）——exit 模式的 × 走 main() 里注册的 confirm_exit_on_close，
-        与这里无关。曾经写在里面的「三选对话框」分支因此不可达，已删
-        （D-05）。icon.run 在 daemon 线程里失败主流程无感知，不验证就
+        与这里无关。icon.run 在 daemon 线程里失败主流程无感知，不验证就
         hide，窗口隐藏、无图标、无气泡，进程还活着——用户唯一的出路是
         任务管理器。不就绪就不藏，告知后放行关闭。
 
-        放行关闭的每一条路（图标不就绪、配置中途改回 exit）都要趁窗口
-        活着先存几何（D-01；评审④）——return True 之后窗口随即销毁，再取
-        宽高就是销毁后解包。tray 模式的 main() 没有注册 closing 几何回调，
-        这两处就是几何记忆在托盘模式的全部落点。
+        不论驻留托盘还是放行关闭，都要趁窗口活着先存几何——return True
+        之后窗口随即销毁，再取宽高就是销毁后解包。tray 模式的 main() 没有
+        注册 closing 几何回调，这里是几何记忆在托盘模式的唯一落点。
         """
         if self.quitting:
             return True
+        save_window_state(self.window)
         if close_action() == "tray":
             if not self.tray_ready():
                 warn_tray_dead()
-                # 放行关闭前窗口还活着，几何趁此刻存（评审④补的洞）
-                save_window_state(self.window)
                 return True               # 放行关闭：退出好过无窗僵尸
-            # 驻留前窗口还活着：几何趁此刻存（hide 后再取就是销毁后解包，
-            # D-01 的教训——保存必须贴着窗口存活期）
-            save_window_state(self.window)
             try:
                 self.window.hide()
             except Exception:            # noqa: BLE001
                 return True
             self.notify_once()
             return False
-        # 配置中途改回 exit（壳还挂着本处理器）：与 × 同样放行，几何同场保存
-        save_window_state(self.window)
+        # 配置中途改回 exit（壳还挂着本处理器）：与 × 同样放行
         return True
 
     def tray_ready(self):
@@ -926,7 +779,7 @@ class Tray:
 
         只提示一次（记 config/tray-hint.flag）——每次都弹就成了骚扰。flag
         在 notify 成功之后才落盘：写反了的话 notify 一抛错 flag 已在盘上，
-        此后永不补发气泡（D-11 实核的失败面）。没有 icon 时不写 flag——
+        此后永不补发气泡。没有 icon 时不写 flag——
         下次藏进托盘（托盘就绪后）再补。
         """
         flag = data_root() / "config" / "tray-hint.flag"
@@ -938,11 +791,9 @@ class Tray:
                              "格式工坊")
         except Exception:                # noqa: BLE001
             return                       # notify 失败不写 flag，下次再试
-        try:
+        with contextlib.suppress(OSError):
             import atomic_io
             atomic_io.write_text(flag, "ok")
-        except Exception:                # noqa: BLE001
-            pass
 
     def run(self):
         import pystray
@@ -958,10 +809,8 @@ class Tray:
 
     def stop(self):
         if self.icon:
-            try:
+            with contextlib.suppress(Exception):
                 self.icon.stop()
-            except Exception:        # noqa: BLE001
-                pass
 
 
 _TRAY = None
@@ -989,7 +838,7 @@ def webview_udf():
     tempfile.TemporaryDirectory().name——每次启动冷建一套完整浏览器
     profile（实测一个 ~70MB），而 exit 收尾的 os._exit 抢在
     clear_user_data 之前，临时目录基本必留；%TEMP% 残留不属于任何卸载器
-    管辖，GPU/代码缓存也无法跨次复用，启动偏慢（D-03）。固定目录后跨次
+    管辖，GPU/代码缓存也无法跨次复用，启动偏慢。固定目录后跨次
     复用、二次启动更快。稿件内容不进这里：app.py 对非 /static 响应一律
     Cache-Control: no-store，缓存只落 css/js/图标这类静态资产。使用版与
     开发版按窗口标题判据分目录，两壳并存互不锁。
@@ -1018,7 +867,7 @@ def main():
     # 不传 x/y：Windows 居中级联——每次打开都在舒服的位置（SHELLPOS）
     st = load_window_state()
     # 尺寸先过工作区钳制：默认值与来自大屏的旧记忆都可能比当前屏高/宽
-    # （复测：1280x860 默认值在 1280x800 屏上底边被任务栏裁掉）
+    # （1280x860 默认值在 1280x800 屏上底边被任务栏裁掉）
     w0, h0 = fit_to_work_area(st.get("w", 1280), st.get("h", 860))
     bridge = ShellBridge()
     win = webview.create_window(
@@ -1028,31 +877,28 @@ def main():
     bridge._window = win
 
     # ×=退出（默认）路径的收尾：closing 同步触发、窗口实例未注销——几何
-    # 保存挂在这里才拿得到宽高（closed/reap 都在 FormClosed 之后，曾让尺寸
-    # 记忆 100% 失效，D-01）；转换防护同一时机（D-05）。订阅有前科（注释见
-    # 下）：不触发的事件回调与 main() 尾部都可能不跑，所以 reap 线程保留
-    # 作兜底，两道都在。
+    # 保存挂在这里才拿得到宽高（closed/reap 都在 FormClosed 之后）；转换
+    # 防护同一时机。订阅有前科（注释见下）：不触发的事件回调与 main() 尾部
+    # 都可能不跑，所以 reap 线程保留作兜底，两道都在。
     if close_action() != "tray":
         win.events.closing += confirm_exit_on_close
         win.events.closing += lambda: save_window_state(win)
 
     def boot():
         if st.get("maximized"):
-            try:
+            with contextlib.suppress(Exception):
                 win.maximize()
-            except Exception:        # noqa: BLE001
-                pass
-        # 引擎在本进程内加载，装好请求拦截后再导航；没有端口可连。
-        load_app_url(win, f"{LOCAL_URL}/")
+        # 桌面端直接进入工作台，省去每次启动多点一次营销首页的阻力。
+        load_app_url(win, f"{LOCAL_URL}/workspace")
 
     threading.Thread(target=boot, daemon=True).start()
 
-    # 收尾保障（exit 与 tray 模式都要）：不依赖事件回调——实测订阅 closing
-    # 后，closed 事件与 main() 尾部代码都可能不触发，壳进程会以无窗状态空转。
+    # 收尾保障（exit 与 tray 模式都要）：不依赖事件回调——订阅 closing 后，
+    # closed 事件与 main() 尾部代码都可能不触发，壳进程会以无窗状态空转。
     # 唯一可靠的「窗口真没了」信号是 FindWindowW（与单实例同款；native.Visible
     # 在关窗后仍返回 True，是坑）。窗口消失 → 存几何、带走进程。
-    # 引擎就在本进程里，没有服务需要另起进程去停。tray 模式曾被排除在外，
-    # 但放行关闭（图标不就绪等）同样可能留下无窗进程（评审④）。
+    # 引擎就在本进程里，没有服务需要另起进程去停。tray 模式也在收尾范围内：
+    # 放行关闭（图标不就绪等）可能留下无窗进程。
     def reap_when_window_gone():
         # 启动页→页面阶段窗口可能重建，先等它出现，出现 3 秒后才开始盯
         title = window_title()
@@ -1081,10 +927,10 @@ def main():
         if tray is not None and tray.tray_ready() and not tray.quitting:
             return
         if not _GEOMETRY_SAVED:
-            save_window_state(win)   # closing 没跑成时的兜底（D-01）
+            save_window_state(win)   # closing 没跑成时的兜底
         stop_tray()
         # os._exit 跳过 atexit（生命周期钩子的正常退出留痕不会跑），
-        # 退出这一笔得自己写：事后能确定壳活到了窗口关闭这一刻（D-07）
+        # 退出这一笔得自己写：事后能确定壳活到了窗口关闭这一刻
         log_line(f"窗口已关闭，壳进程退出（os._exit）pid={os.getpid()}")
         os._exit(0)              # 事件循环自己退不干净，直接带走进程
     threading.Thread(target=reap_when_window_gone, daemon=True).start()
@@ -1096,7 +942,7 @@ def main():
 
     # 标题栏融色要等原生句柄就绪（webview.start 起事件循环后才有），放线程里刷。
     # WinForms 后端：win.native 是 BrowserForm，句柄在 .Handle——pythonnet 的
-    # IntPtr 不能 int() 强转（TypeError），必须走 .ToInt64()（探针实测）
+    # IntPtr 不能 int() 强转（TypeError），必须走 .ToInt64()
     def tint_when_ready():
         deadline = time.time() + 10
         while time.time() < deadline:
@@ -1115,7 +961,7 @@ def main():
     threading.Thread(target=tint_when_ready, daemon=True).start()
 
     icon = ROOT / "static" / "favicon.ico"
-    # 用户数据目录落固定位置（D-03）：private_mode 默认 True 会让 WebView2
+    # 用户数据目录落固定位置：private_mode 默认 True 会让 WebView2
     # 每次在 %TEMP% 一次性建全套 profile，os._exit 又抢在清理前杀进程——
     # 残留没人回收、缓存不复用。固定目录跨次复用，二次启动更快。
     udf = webview_udf()

@@ -13,17 +13,16 @@ import argparse
 import html
 import json
 import re
-from pathlib import Path
-
 import sys
+from pathlib import Path
 
 # embeddable Python（_pth 模式）不会把脚本所在目录放进 sys.path——
 # 这是它和常规解释器唯一的行为差异，绿色包里所有同目录 import 都会
 # 因此失败。显式挂上，两种启动方式行为一致。
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from report_theme import BASE
 import assume_groups
+from report_theme import BASE
 
 KIND = {
     "页面设置": "A",
@@ -112,7 +111,7 @@ def clip(text, limit=48):
 def pos_label(idx):
     """审计里的位置标记：负数不是段落下标，别显示成段号。
 
-    idx 先归一为整数再出 HTML（F46）：审计 JSON 是半开放文件（匿名稿分支
+    idx 先归一为整数再出 HTML：审计 JSON 是半开放文件（匿名稿分支
     会追加、人工可查改），非整数的 idx 此前会被原样插值进三处位置列
     （改动表 / 版式分组 / 说明节）。数字照常显示，非数字值转义成纯文本。
     """
@@ -292,7 +291,7 @@ def render(d, job=None):
 
     # 推定项：这些值没有官方明文或实测样本支撑，是本工具按同类惯例推的。
     # 藏着不说，等于把"推定"当"规范"卖给用户——这正是本产品不该做的事。
-    # 大批量（F16NOISE，AI 建库草稿 48+ 条）按区块分组折叠：披露一条不删，
+    # 大批量（AI 建库草稿 48+ 条）按区块分组折叠：披露一条不删，
     # 但平铺会把复核重点淹没。区块归属优先读渲染器写进 JSON 的
     # assumption_sections（与 assumptions 同源产出）；旧 JSON 没这个键时按
     # 规则集同款口径兜底自算，手写假设照常进「其他推定」。
@@ -426,10 +425,13 @@ line-height:1.8}}
 tr.aghead .gcount{{margin-left:10px}}
 .anon li{{margin:4px 0;font-size:12.5px;color:var(--ink2)}}
 @media(max-width:640px){{
+  body{{padding:18px 12px 44px}}
+  section{{padding:16px 14px}}
   .kpi{{flex-wrap:wrap}}.kpi div{{flex:1 1 45%;border-left:none;border-top:1px solid var(--line2)}}
   .kpi div:nth-child(-n+2){{border-top:none}}
-  table{{font-size:12.5px}}.act{{width:auto;white-space:normal}}
+  table{{font-size:12.5px}}.pos,.act,.rj{{width:auto;white-space:normal}}.glist{{margin-left:8px}}
 }}
+.table-wrap{{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}}
 </style></head><body><div class="wrap">
 <header>
   <h1>审计报告</h1>
@@ -458,13 +460,16 @@ tr.aghead .gcount{{margin-left:10px}}
     '<div class="rejectbar no-print"><span>勾选「保留原文」即驳回该条改动，重渲染时按你的选择执行，'
     '其余改动保持不变。</span>'
     '<button type="submit">按选择重渲染</button></div>') if job else ''}
+  <div class="table-wrap">
   <table id="textTable">
     <colgroup><col style="width:96px"><col style="width:96px"><col><col style="width:152px">
-    <col style="width:104px"></colgroup>
+    {'<col style="width:104px">' if job else ''}</colgroup>
     <thead><tr><th>段落</th><th>动作</th><th>原值 → 新值</th><th>说明</th>
-    <th>驳回</th></tr></thead>
+    {'<th>驳回</th>' if job else ''}</tr></thead>
     <tbody>{text_rows}</tbody>
   </table>
+  </div>
+  <p class="empty" id="noMatch" hidden aria-live="polite">没有找到匹配的改动记录</p>
   {('</form>') if job else ''}
   <p class="legend">原值与新值为完整文本，过长时以「…」省略，悬停可看全文。
   段落编号指稿件解析后的段落顺序（从 0 开始），「页面」表示整篇页面设置。</p>
@@ -486,12 +491,14 @@ tr.aghead .gcount{{margin-left:10px}}
 </div>
 <script>
 const q=document.getElementById('q'),textSection=document.getElementById('textSection'),
-      layoutSection=document.getElementById('layoutSection');
+      layoutSection=document.getElementById('layoutSection'),noMatch=document.getElementById('noMatch');
+let curFilter='all';
 document.querySelectorAll('.toolbar button').forEach(b=>b.addEventListener('click',()=>{{
   document.querySelectorAll('.toolbar button').forEach(x=>x.classList.toggle('on',x===b));
-  const f=b.dataset.f;
-  textSection.style.display=(f==='layout')?'none':'';
-  layoutSection.style.display=(f==='text')?'none':'';
+  curFilter=b.dataset.f;
+  textSection.style.display=(curFilter==='layout')?'none':'';
+  layoutSection.style.display=(curFilter==='text')?'none':'';
+  applyText();
 }}));
 /* 文本表：组折叠与搜索共用一套显隐判定。搜索优先于折叠——命中组强制展开、
    无命中组连组头一起藏，避免出现「有明细没组头」的错位；清空搜索后回到
@@ -500,6 +507,7 @@ const heads=[...document.querySelectorAll('#textTable tbody tr.aghead')];
 const rowsOf=gid=>[...document.querySelectorAll('#textTable tbody tr.gbody[data-g="'+gid+'"]')];
 const applyText=()=>{{
   const v=q.value.trim().toLowerCase();
+  let textHits=0,layoutHits=0;
   heads.forEach(head=>{{
     const gid=head.dataset.g,bt=head.querySelector('.gtog');
     const expanded=!!bt&&bt.getAttribute('aria-expanded')==='true';
@@ -511,11 +519,18 @@ const applyText=()=>{{
       tr.hidden=v?!hit:!expanded;
     }});
     head.hidden=!!v&&hits===0;
+    textHits+=hits;
   }});
   document.querySelectorAll('details.group').forEach(g=>{{
-    g.hidden=!!v&&!g.textContent.toLowerCase().includes(v);
+    const hit=!v||g.textContent.toLowerCase().includes(v);
+    g.hidden=!!v&&!hit;
     if(v)g.open=true;
+    if(hit)layoutHits++;
   }});
+  if(noMatch){{
+    const visCount=(curFilter==='layout'?0:textHits)+(curFilter==='text'?0:layoutHits);
+    noMatch.hidden=!v||visCount>0;
+  }}
 }};
 q.addEventListener('input',applyText);
 document.querySelectorAll('.gtog').forEach(b=>b.addEventListener('click',()=>{{
@@ -540,6 +555,19 @@ document.querySelectorAll('.pickg').forEach(box=>{{
   boxes().forEach(c=>c.addEventListener('change',sync));
   sync();
 }});
+const rejectForm=document.getElementById('rejectForm');
+if(rejectForm){{
+  rejectForm.addEventListener('submit',()=>{{
+    const btn=rejectForm.querySelector('button[type="submit"]');
+    if(btn&&!btn.disabled){{btn.disabled=true;btn.textContent='正在重渲染…'}}
+  }});
+  window.addEventListener('pageshow',ev=>{{
+    if(ev.persisted){{
+      const btn=rejectForm.querySelector('button[type="submit"]');
+      if(btn){{btn.disabled=false;btn.textContent='按选择重渲染'}}
+    }}
+  }});
+}}
 </script>
 </body></html>"""
     return out

@@ -19,7 +19,7 @@
 shortcut/quiet）转发到这里。下面的端口与守护只服务**可选的浏览器模式**
 （python app.py / start、quiet 子命令），桌面壳不使用——但 stop/status 仍
 按启动目录圈定并报告桌面壳进程（壳命令行是 pythonw desktop.py，曾圈不住，
-覆盖安装/卸载删不动 {app}\\python，D-04）。使用版（便携包/安装版）与开发版
+覆盖安装/卸载删不动 {app}\\python）。使用版（便携包/安装版）与开发版
 （源码目录 .venv）并存时，浏览器模式用 5000/5001 区分，启动、停止、状态互
 不越界（stop 按启动目录圈定进程，见 stop() 与 kill_by_cmdline.ps1）。
 
@@ -126,8 +126,8 @@ HEALTHZ_MARK = "geshi-gongfang"
 def healthz_says_ours(port=PORT):
     """问端口上跑的是不是本软件的服务：app.py 的 /healthz 带身份标记。
 
-    映像名核对认得出「不是 python」，认不出「5000 上的另一个 python 应用」
-    （D-06 的盲区）；/healthz 只有本软件的服务会应答出标记，是最可靠的
+    映像名核对认得出「不是 python」，认不出「5000 上的另一个 python 应用」；
+    /healthz 只有本软件的服务会应答出标记，是最可靠的
     身份证明。探到明确答案返回 True/False；探不到（连接失败、超时——
     占用者不说 HTTP 等）返回 None，调用方退回映像名核对。
     """
@@ -147,12 +147,12 @@ def listener_pids(port=PORT, wildcard=False):
     本软件的服务绑定 127.0.0.1（app.py 的 app.run host 固定），所以本地地址
     做整列精确比对就够。旧兜底是对整行做无边界子串匹配（拿「127.0.0.1:5000」
     在行里找）——监听相邻端口（如 127.0.0.1:50001）的行同样命中，随后不核对
-    映像名就 taskkill /F，会强杀无关进程（D-06）；解析不出标准五列的行一律跳过。
+    映像名就 taskkill /F，会强杀无关进程；解析不出标准五列的行一律跳过。
 
     wildcard=True 额外认 0.0.0.0:port 与 [::]:port：绑了通配地址的进程同样
     回应 127.0.0.1 的连接（port_alive 探得到它们），只认 127.0.0.1 会漏掉——
     start() 把陌生占用者报成「服务已在运行」并代开页面、status() 报「无进程
-    监听」，正是 D-06 要消灭的冒名相（评审②）。stop 的按端口兜底保持默认
+    监听」，都是把外人当自家的冒名相。stop 的按端口兜底保持默认
     （wildcard=False）：通配绑定者绝不可能是本软件的服务（host 写死回环），
     不给它被「按端口结束」的机会。绑在具体外网 IP 或 [::1] 的监听不回应
     127.0.0.1，两种口径都不在其列。
@@ -194,8 +194,8 @@ def _image_of(pid):
 def pid_is_python(pid):
     """动杀之前核对映像名：本软件的进程只会以 python/pythonw 形态在跑。
 
-    F48 给 stop 的 -Root 圈定曾被端口兜底绕掉——兜底按端口抓到的 PID 可能
-    属于任何程序，不核对映像就 taskkill /F 会强杀无辜进程（D-06）。拿不准
+    stop 的 -Root 圈定曾被端口兜底绕掉——兜底按端口抓到的 PID 可能
+    属于任何程序，不核对映像就 taskkill /F 会强杀无辜进程。拿不准
     （查不到映像）一律不动手：漏杀只是让 stop 如实报「仍被占用」，误杀
     却没法挽回。
     """
@@ -220,11 +220,11 @@ def run_ps1_full(name, *args):
     """跑 tools/ 下的 PowerShell 脚本，返回 (stdout, 退出码)。
 
     kill_by_cmdline.ps1 的约定：无匹配进程时 exit 2 且无输出。stop() 需要
-    真实退出码才能如实报「未找到匹配进程」，不能拿空输出当成功（F48）。
+    真实退出码才能如实报「未找到匹配进程」，不能拿空输出当成功。
     脚本没能执行（powershell 缺失、超时、进程被杀）返回 -1；脚本自身崩溃
     （-File 下抛终止错误）实测退出码是 1、stdout 常为空——旧约定「无匹配
-    exit 1」与之同形，崩溃会被报成「未找到匹配进程」，所以无匹配改走 2
-    （APPCTLHON）：执行失败与确实无进程是两回事。
+    exit 1」与之同形，崩溃会被报成「未找到匹配进程」，所以无匹配改走 2：
+    执行失败与确实无进程是两回事。
     """
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
            "-File", str(TOOLS / name), *args]
@@ -291,7 +291,7 @@ def is_dev_checkout(root=ROOT):
 
     不再看「PAPER_PORT 是否为 5000」：那是 开发版.bat 顺手 export 的隐性信号，
     开发用户直接调 shortcut 时根本没有，会建出「格式工坊.lnk」盖掉使用版
-    的同名快捷方式（D-12）。端口只属于可选的浏览器模式，与壳的形态无关。
+    的同名快捷方式。端口只属于可选的浏览器模式，与壳的形态无关。
     """
     return (root / ".venv").is_dir()
 
@@ -353,11 +353,11 @@ def start(open_browser=True):
         print(note)
     if port_alive():
         # 不能只看 TCP connect 成功就认自家服务：别的程序占了 5000 时，把用户
-        # 领去看陌生页面等于冒名。身份核验两道（D-06）：先问 /healthz 的身份
+        # 领去看陌生页面等于冒名。身份核验两道：先问 /healthz 的身份
         # 标记——最可靠，映像名核对区分不了「5000 上的另一个 python 应用」；
         # healthz 探不到答案（占用者不说 HTTP 等）才退回映像名核对，至少认出
         # 非 python 形态的占用者。监听者按通配口径看（wildcard=True）：只认
-        # 127.0.0.1 会漏掉绑 0.0.0.0/[::] 的占用者（评审②）。
+        # 127.0.0.1 会漏掉绑 0.0.0.0/[::] 的占用者。
         ours = healthz_says_ours()
         if ours is None:
             foreign = [p for p in sorted(listener_pids(wildcard=True))
@@ -393,7 +393,7 @@ def close_shell_window(timeout=15):
     """按窗口标题请桌面壳自行关闭（WM_CLOSE），窗口不在了返回 True。
 
     stop 对壳曾是 Stop-Process -Force 直杀：转换进行中弹都不弹就把任务拦腰
-    斩断，与 × 的确认语义（D-05）不一致（评审③）。WM_CLOSE 与点 × 是同一条
+    斩断，与 × 的确认语义不一致。WM_CLOSE 与点 × 是同一条
     消息路径，壳的 closing 处理（忙时原生确认框、几何落盘）照常生效；托盘
     模式的 × 语义是藏进托盘，WM_CLOSE 同样只藏不退——窗口隐藏（或超时、
     脚本没跑成）都按 False 处理，由调用方回落强杀，不改变 stop 的收口能力。
@@ -413,16 +413,16 @@ def close_shell_window(timeout=15):
 
 def stop():
     print("正在停止格式工坊……")
-    # 先礼后兵：桌面壳有窗口语义（× 的确认框、几何保存，D-05/D-01），直接
-    # 强杀会把进行中的转换无确认斩断（评审③）。先按标题发 WM_CLOSE 请它走
+    # 先礼后兵：桌面壳有窗口语义（× 的确认框、几何保存），直接
+    # 强杀会把进行中的转换无确认斩断。先按标题发 WM_CLOSE 请它走
     # 自己的退出路径，窗口不在了（或托盘模式把窗藏了起来）再交给下面的
     # pattern 强杀收尾。
     close_shell_window()
     # 三个 pattern 圈定三类进程：守护（keepalive）、浏览器服务（app.py）、
     # 桌面壳（desktop.py）。壳既不监听端口、命令行也不叫 app.py，此前对它
     # 完全失明——status 报「服务未运行」、stop 报「已停止」而壳原地不动，
-    # 覆盖安装/卸载因 {app}\python 被运行中的壳占用而删不动（D-04）。
-    # -Root 圈定不变（F48）：命令行里带同款字样的别的项目不受影响。
+    # 覆盖安装/卸载因 {app}\python 被运行中的壳占用而删不动。
+    # -Root 圈定不变：命令行里带同款字样的别的项目不受影响。
     for label, pattern in (("守护进程", "keepalive"),
                            ("服务进程", r"app\.py"),
                            ("桌面壳进程", r"desktop\.py")):
@@ -439,7 +439,7 @@ def stop():
             print(f"  {label}结束失败：{out.strip()}")
         elif rc == 2 and not out.strip():
             # ps1 约定：无匹配 exit 2 且无输出——只有这一种情形才算「无进程」。
-            # 崩溃的 ps1 在 -File 下退出码是 1、stdout 为空（APPCTLHON 实测），
+            # 崩溃的 ps1 在 -File 下退出码是 1、stdout 为空（实测），
             # 不能再拿「exit 1 + 空输出」当无匹配的记号
             print(f"  {label}未找到匹配进程")
         else:
@@ -451,7 +451,7 @@ def stop():
     if port_alive():
         # 兜底：还有监听者就按端口结束。本地地址按列精确比对（无边界子串会
         # 误中监听相邻端口如 127.0.0.1:50001 的行），动手前再核映像名——
-        # 非 python 的占用者不是本软件，不代杀（D-06）。
+        # 非 python 的占用者不是本软件，不代杀。
         for pid in sorted(listener_pids()):
             if pid_is_python(pid):
                 subprocess.run(["taskkill", "/PID", pid, "/F"],
@@ -475,7 +475,7 @@ def status():
     if not pids:
         print(f"\n[1] 端口 {PORT}：无进程监听（浏览器服务未运行）")
     else:
-        # 端口活着不等于自家服务：报出占用者身份再下结论（D-06）
+        # 端口活着不等于自家服务：报出占用者身份再下结论
         note = "有进程在监听"
         foreign = [f"pid={p}（{_image_of(p) or '映像未知'}）"
                    for p in pids if not pid_is_python(p)]
@@ -484,7 +484,7 @@ def status():
         print(f"\n[1] 端口 {PORT}：{note}")
     print("\n[2] 守护、服务与桌面壳进程：")
     # ps1 只输出 pid|role|parent，中文在这里组装，避免 PowerShell 输出编码不一致。
-    # -Root 圈定与 stop 的 kill_by_cmdline 同款（F48）：别家项目同名的
+    # -Root 圈定与 stop 的 kill_by_cmdline 同款：别家项目同名的
     # python 进程（app.py/keepalive/desktop.py）不许被报成本软件的。
     rows = [ln.strip() for ln in run_ps1("proc_report.ps1", "-Root",
             str(ROOT)).splitlines() if ln.count("|") == 2]
@@ -502,7 +502,7 @@ def status():
             label = "守护"
         elif role == "shell":
             # 桌面壳不监听端口，此前 status 对它完全不显示——壳在跑时整页
-            # 输出的是「服务未运行」的故障相（D-04）
+            # 输出的是「服务未运行」的故障相
             note = "桌面窗口（点 × 或托盘退出；升级/卸载由 stop 圈定结束）"
             label = "壳"
         else:
@@ -515,8 +515,8 @@ def status():
     print("\n[3] HTTP 探测：", f"HTTP {code}  OK" if code == 200 else
           (f"HTTP {code}" if code else "FAILED - 无法连接"))
     print("\n[4] 最近日志：")
-    # 壳与守护、服务同为 status 的一等公民（D-04），它的故障留痕
-    # （outputs/desktop.log）也要进状态自检，不然壳的异常无处可见（评审⑥）
+    # 壳与守护、服务同为 status 的一等公民，它的故障留痕
+    # （outputs/desktop.log）也要进状态自检，不然壳的异常无处可见
     for name in ("keepalive.log", "server.log", "desktop.log"):
         p = data_root() / "outputs" / name
         if not p.exists():
@@ -534,7 +534,7 @@ def launch_shell():
     与 bat 的无参分支同一形态——壳是常驻窗口进程，detached 拉起后本进程
     立刻返回，控制台不跟着挂住。浏览器服务模式要显式给 start/quiet：
     以前无参默认是 start()（浏览器服务），裸跑 python tools/app_ctl.py 会
-    悄悄拉起 keepalive 常驻，与「桌面壳不使用端口/守护」的自述相悖（D-12）。
+    悄悄拉起 keepalive 常驻，与「桌面壳不使用端口/守护」的自述相悖。
     """
     flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0
     subprocess.Popen(

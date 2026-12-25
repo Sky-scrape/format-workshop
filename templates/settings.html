@@ -44,6 +44,8 @@
 .boundary b{flex:none;width:56px;font-weight:500;font-size:var(--fs-aux);text-align:center;border-radius:5px;padding:2px 0;height:22px}
 .boundary b.yes{background:var(--accent-soft);color:var(--accent)}
 .boundary b.no{background:var(--danger-bg);color:var(--danger)}
+.shell-save{margin-top:14px}.shell-save .btn{min-height:38px;padding:8px 18px}
+.set-shell code{word-break:break-all;overflow-wrap:anywhere}
 @media(max-width:700px){.set-shell{padding:20px 14px 50px}.grid2{grid-template-columns:1fr}.radios label{min-width:0}}
 </style>
 {% endblock %}
@@ -79,7 +81,6 @@
       <button class="btn" type="submit">保存桌面偏好</button>
     </form>
   </div>
-  <style>.shell-save{margin-top:14px}.shell-save .btn{min-height:38px;padding:8px 18px}</style>
 
   <form method="post" action="/settings" id="aiForm">
     <div class="card">
@@ -115,7 +116,7 @@
 
       <div class="grid2">
         <div class="field">
-          <label for="model">模型名</label>
+          <label for="model">默认模型名</label>
           <input type="text" id="model" name="model" value="{{ cfg.model }}"
                  placeholder="deepseek-chat" autocomplete="off">
         </div>
@@ -126,6 +127,10 @@
                  autocomplete="new-password">
           <div class="note">{% if key_set %}已有一份密钥存在本机配置里。{% else %}尚未设置。{% endif %}本地 Ollama 不需要真实密钥，随便填一个即可（例如 <code>ollama</code>）。</div>
         </div>
+      </div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:4px">
+        <button class="btn-ghost" type="button" id="ollamaDetectBtn" style="min-height:36px;padding:0 14px;font-size:var(--fs-aux)">探测本机 Ollama 模型</button>
+        <span id="ollamaDetectMsg" style="font-size:var(--fs-aux);color:var(--ink3)"></span>
       </div>
     </div>
 
@@ -145,26 +150,58 @@
     </div>
 
     <div class="card">
-      <h2>高级</h2>
+      <h2>隐私脱敏、缓存与分任务模型路由</h2>
+      <p class="hint">以下分任务模型均可留空（自动回退到上面的默认模型）。使用云端接口时建议保持隐私脱敏开启。</p>
+      <div class="switch">
+        <input type="checkbox" id="privacy_redact" name="privacy_redact" {{ 'checked' if cfg.get('privacy_redact', True) }}>
+        <label for="privacy_redact" style="margin:0;cursor:pointer">
+          <strong>云端请求自动脱敏（推荐）</strong>
+          <span>调用非本机端点时，自动把邮箱、手机号、基金编号替换为占位符，响应返回后再本地还原。</span>
+        </label>
+      </div>
+      <div class="switch">
+        <input type="checkbox" id="cache_enabled" name="cache_enabled" {{ 'checked' if cfg.get('cache_enabled', True) }}>
+        <label for="cache_enabled" style="margin:0;cursor:pointer">
+          <strong>启用本机 SQLite 响应缓存</strong>
+          <span>相同片段与提示词 7 天内直接命中本机缓存，返修与重复核验零等待、零额外费用。</span>
+        </label>
+      </div>
       <div class="grid2">
+        <div class="field">
+          <label for="model_fast">轻量快速模型 <small>（可选，用于段落分类 / 参考文献拆解）</small></label>
+          <input type="text" id="model_fast" name="model_fast" value="{{ cfg.get('model_fast', '') }}" placeholder="留空沿用默认模型" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="model_reasoning">深度推理模型 <small>（可选，用于匿名语义审查 / 稿约抽取 / 投稿顾问）</small></label>
+          <input type="text" id="model_reasoning" name="model_reasoning" value="{{ cfg.get('model_reasoning', '') }}" placeholder="留空沿用默认模型" autocomplete="off">
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="field">
+          <label for="model_vision">视觉多模态模型 <small>（可选，用于首页排版截图 VLM 质检）</small></label>
+          <input type="text" id="model_vision" name="model_vision" value="{{ cfg.get('model_vision', '') }}" placeholder="如 gpt-4o / qwen-vl-plus，留空沿用默认模型" autocomplete="off">
+        </div>
         <div class="field">
           <label for="timeout">超时（秒）</label>
           <input type="number" id="timeout" name="timeout" value="{{ cfg.timeout }}" min="5" max="300">
           <div class="note">超时即放弃 AI，按纯规则继续，不会让转换失败。</div>
         </div>
-        <div class="field">
-          <label for="snippet_chars">片段长度（字）</label>
-          <input type="number" id="snippet_chars" name="snippet_chars" value="{{ cfg.snippet_chars }}" min="20" max="400">
-        </div>
+      </div>
+      <div class="field" style="max-width:420px">
+        <label for="snippet_chars">片段长度（字）</label>
+        <input type="number" id="snippet_chars" name="snippet_chars" value="{{ cfg.snippet_chars }}" min="20" max="400">
       </div>
     </div>
 
     <div class="actions">
       <button class="btn" type="submit">保存设置</button>
       <button class="btn-ghost" type="button" id="testBtn">测试连通</button>
-      <span style="font-size:var(--fs-aux);color:var(--ink3)">配置存在本机 <code>{{ config_path }}</code>，密钥为明文，请勿分享该文件。</span>
     </div>
     <div id="testOut"></div>
+    <details style="margin-top:12px;font-size:var(--fs-aux);color:var(--ink3)">
+      <summary style="cursor:pointer">高级：查看本机配置文件路径</summary>
+      <p style="margin:6px 0 0">AI 配置保存在本机 <code>{{ config_path }}</code>（密钥以明文存储，请勿分享该文件）。</p>
+    </details>
   </form>
 
   <div class="card" style="margin-top:16px">
@@ -180,7 +217,8 @@
         <button class="btn-ghost" type="submit">暂停自动预填</button>
       </form>
       <form method="post" action="/settings/profile" style="margin:0"
-            onsubmit="return confirm('清除本机作者档案？已保存的姓名、单位、邮箱等会被删除，补录页不再预填。')">
+            data-confirm="清除本机作者档案？已保存的姓名、单位、邮箱等会被删除，补录页不再预填。"
+            data-confirm-title="清除本机作者档案" data-confirm-ok="确认清除">
         <input type="hidden" name="action" value="clear">
         <button class="btn-ghost" type="submit">清除本机档案</button>
       </form>
@@ -194,8 +232,35 @@
       <button class="btn" type="submit">启用自动预填</button>
     </form>
     {% endif %}
-    <p style="font-size:var(--fs-aux);color:var(--ink3);margin:12px 0 0">
-      档案文件：<code>{{ profile_path }}</code>。也可以在补录页勾选「记住这些信息」直接保存。</p>
+
+    {% if profile_fields %}
+    <details style="margin-top:16px;border-top:1px solid var(--line2);padding-top:12px">
+      <summary style="cursor:pointer;font-size:var(--fs-body);color:var(--accent);font-weight:500">查看与逐项编辑已保存的 {{ profile_fields|length }} 项身份字段</summary>
+      <div style="display:grid;gap:10px;margin-top:12px">
+        {% for pf in profile_fields %}
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;background:var(--soft);border:1px solid var(--line2);border-radius:9px">
+          <span style="min-width:96px;font-size:var(--fs-aux);color:var(--ink2);font-weight:500">{{ pf.label }}</span>
+          <form method="post" action="/settings/profile" style="flex:1;display:flex;gap:6px;align-items:center;min-width:220px;margin:0">
+            <input type="hidden" name="action" value="update_field">
+            <input type="hidden" name="field_key" value="{{ pf.key }}">
+            <input type="text" name="field_value" value="{{ pf.value }}" style="flex:1;height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px;font-size:var(--fs-aux);background:#fff">
+            <button class="btn btn-light btn-sm" type="submit">保存</button>
+          </form>
+          <form method="post" action="/settings/profile" style="margin:0">
+            <input type="hidden" name="action" value="delete_field">
+            <input type="hidden" name="field_key" value="{{ pf.key }}">
+            <button class="btn-ghost" type="submit" style="min-height:34px;padding:0 10px;color:var(--danger);font-size:var(--fs-aux)">删除</button>
+          </form>
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+    {% endif %}
+
+    <details style="margin-top:12px;font-size:var(--fs-aux);color:var(--ink3)">
+      <summary style="cursor:pointer">高级：查看档案文件位置</summary>
+      <p style="margin:6px 0 0">档案文件：<code>{{ profile_path }}</code>。也可以在补录页勾选「记住这些信息」直接保存。</p>
+    </details>
   </div>
 
   <div class="card" style="margin-top:16px">
@@ -211,15 +276,26 @@
 {% endblock %}
 {% block script %}
 <script>
-document.getElementById('preset').addEventListener('change', e => {
+const presetEl = document.getElementById('preset');
+const urlEl = document.getElementById('base_url');
+const modelEl = document.getElementById('model');
+const curPair = (urlEl.value || '').trim() + '|' + (modelEl.value || '').trim();
+if ([...presetEl.options].some(o => o.value === curPair)) presetEl.value = curPair;
+presetEl.addEventListener('change', e => {
   const v = e.target.value;
   if (!v) return;
   const [url, model] = v.split('|');
-  document.getElementById('base_url').value = url;
-  document.getElementById('model').value = model;
+  urlEl.value = url;
+  modelEl.value = model;
 });
 document.getElementById('testBtn').addEventListener('click', async e => {
   const btn = e.currentTarget, out = document.getElementById('testOut');
+  if (!urlEl.value.trim()) {
+    out.className = 'bad';
+    out.textContent = '请先填写接口地址，或在「服务商预设」里选一项后再测试。';
+    urlEl.focus();
+    return;
+  }
   btn.disabled = true; btn.textContent = '测试中…';
   out.className = ''; out.textContent = '';
   try {
@@ -234,5 +310,34 @@ document.getElementById('testBtn').addEventListener('click', async e => {
     btn.disabled = false; btn.textContent = '测试连通';
   }
 });
+const ollamaBtn = document.getElementById('ollamaDetectBtn');
+if (ollamaBtn) {
+  ollamaBtn.addEventListener('click', async () => {
+    const msgEl = document.getElementById('ollamaDetectMsg');
+    ollamaBtn.disabled = true;
+    msgEl.textContent = '正在探测本机 Ollama…';
+    try {
+      const r = await fetch('/api/ai/ollama-models');
+      const d = await r.json();
+      msgEl.textContent = d.msg || '';
+      if (d.ok && Array.isArray(d.models) && d.models.length) {
+        urlEl.value = d.base_url || 'http://127.0.0.1:11434/v1';
+        modelEl.value = d.models[0];
+        const keyEl = document.getElementById('api_key');
+        if (keyEl && !keyEl.value) keyEl.value = 'ollama';
+      }
+    } catch (err) {
+      msgEl.textContent = '探测失败：' + err;
+    } finally {
+      ollamaBtn.disabled = false;
+    }
+  });
+}
+if (/[?&](shell_saved|profile_saved)=/.test(location.search) && history.replaceState) {
+  const u = new URL(location.href);
+  u.searchParams.delete('shell_saved');
+  u.searchParams.delete('profile_saved');
+  history.replaceState(null, '', u.pathname + u.search + u.hash);
+}
 </script>
 {% endblock %}

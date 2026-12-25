@@ -99,7 +99,7 @@ def is_excluded(rel: Path) -> bool:
     if parts and parts[0].startswith("bt_"):
         return True
     if is_private_doc(parts, rel.name):
-        # 根目录散落的内部文档（实测报告等）不随 AGPL 包分发（D-08）
+        # 根目录散落的内部文档（实测报告等）不随 AGPL 包分发
         return True
     if s in EXCLUDE_FILES:
         return True
@@ -132,8 +132,6 @@ def _safe_official_url(url: str) -> str:
     try:
         for info in socket.getaddrinfo(parts.hostname, None):
             ip = ipaddress.ip_address(info[4][0])
-            if ip == ipaddress.ip_address("198.18.1.145"):
-                continue
             if ip in ipaddress.ip_network("198.18.0.0/15"):
                 continue                      # Fake-IP 代理的标记段，见 docstring
             if (ip.is_loopback or ip.is_private or ip.is_link_local
@@ -362,7 +360,7 @@ def write_build_info(out: Path, ver: str, py_ver: str) -> None:
     """包根目录写 BUILD-INFO.txt：这包是谁、从哪份源码、什么时候打的。
 
     zip 名只放得下软件版本；构建来源（git rev）与解释器版本放包内，用户
-    报问题时能对上号（D-10）。非仓库构建（无 git）如实标注。
+    报问题时能对上号。非仓库构建（无 git）如实标注。
     """
     try:
         r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(ROOT),
@@ -417,7 +415,7 @@ def main():
             "先提交再构建；确要带脏树打包，用 --allow-dirty 显式放行。")
 
     # zip 名用软件版本（app.py 的 APP_VERSION），不是 --python——3.12.10 是
-    # 解释器版本，放在文件名里没人知道对应软件的哪一版（D-10）
+    # 解释器版本，放在文件名里没人知道对应软件的哪一版
     ver = appver.app_version()
     py_ver = a.python
     out = Path(a.out) / OUT_NAME
@@ -497,7 +495,7 @@ def main():
     print(f"  入口 {out / '格式工坊.bat'}")
 
     if a.zip:
-        zp = Path(a.out) / f"{OUT_NAME}-{ver}.zip"   # ver=软件版本（D-10）
+        zp = Path(a.out) / f"{OUT_NAME}-{ver}.zip"   # ver=软件版本
         print(f"\n打包 {zp}")
         with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
             for f in sorted(out.rglob("*")):

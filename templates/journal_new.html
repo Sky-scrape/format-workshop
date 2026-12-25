@@ -43,8 +43,8 @@
 {% block body %}
 <div class="nj-shell">
   <div class="nj-head">
-    <h1>从稿约新建期刊</h1>
-    <p>上传该刊的稿约、投稿须知或格式要求（PDF / Word / TXT），读成一份规则集草稿。有 AI 时逐条抽取并附原文引文；没有 AI 时也能建一份基线草稿，在复核页手工填。草稿不会直接进规则库——每条都要你核对过才能发布。</p>
+    <h1>从稿约或样刊新建期刊</h1>
+    <p>支持两种方式建库：上传该刊官方 Word 模板 / 已录用样刊（.docx），<strong>纯本地实测页边距、字体、字号、行距与标题体系</strong>自动反推规则集（无需 AI）；或上传稿约（PDF / Word / TXT）进行 AI 抽取或手工建库。所有草稿均需在复核页确认后才会进入规则库。</p>
   </div>
 
   {% if error %}<div class="flash bad">{{ error }}</div>{% endif %}
@@ -72,15 +72,15 @@
     <form method="post" action="/journals/extract" enctype="multipart/form-data" id="exForm">
       <div class="grid2">
         <div class="field">
-          <label for="jid">期刊代号</label>
-          <input type="text" id="jid" name="jid" placeholder="jryj" pattern="[a-z0-9_]{2,24}" required
-                 autocomplete="off">
-          <div class="note">小写字母、数字、下划线，2–24 位。会成为文件名 <code>rules/journal/代号.json</code>。</div>
+          <label for="name">期刊名称（中文或英文）</label>
+          <input type="text" id="name" name="name" placeholder="例如：金融研究 / Journal of Finance" autocomplete="off">
+          <div class="note">填了就以你填的为准；输入英文刊名时会自动生成右侧规则代号，也可手工改写。</div>
         </div>
         <div class="field">
-          <label for="name">中文刊名</label>
-          <input type="text" id="name" name="name" placeholder="金融研究" autocomplete="off">
-          <div class="note">填了就以你填的为准；不填则用 AI 读到的刊名，手工建库时暂用代号，可在复核页改。</div>
+          <label for="jid">规则代号（自动生成，可改）</label>
+          <input type="text" id="jid" name="jid" placeholder="jryj" pattern="[a-z0-9_]{2,24}" required
+                 autocomplete="off">
+          <div class="note">2–24 位小写字母、数字或下划线，用作本机规则文件名。</div>
         </div>
       </div>
 
@@ -97,14 +97,21 @@
 
       <label class="drop" id="drop">
         <input type="file" id="file" name="file" accept=".pdf,.docx,.txt,.md" required>
-        <strong>选择稿约文件</strong>
-        <span>PDF / Word（.docx）/ TXT 都可以；Word 老格式 .doc 请先另存为 .docx</span>
+        <strong>选择样刊模板（.docx）或稿约文件</strong>
+        <span>官方 Word 模板 / 样刊（.docx）可直接反推规则；稿约支持 PDF / Word（.docx）/ TXT</span>
         <b id="fileName">点这里选文件</b>
       </label>
 
+      <div class="field" style="margin-top:14px">
+        <label for="guide_file">补充稿约文件 <small>（可选，仅「样刊 + 稿约双源融合」时需要：主文件选样刊 .docx，这里选稿约 PDF / Word / TXT）</small></label>
+        <input type="file" id="guide_file" name="guide_file" accept=".pdf,.docx,.txt,.md" style="width:100%;font-size:var(--fs-aux)">
+      </div>
+
       <div class="actions" style="margin-top:18px">
-        <button class="btn" type="submit" name="mode" value="auto" {{ 'disabled' if not ai_ok }}>AI 抽取</button>
-        <button class="btn-light btn" type="submit" name="mode" value="manual">不用 AI，手工建库</button>
+        <button class="btn" type="submit" name="mode" value="sample" id="sampleInferBtn">从样刊 DOCX 反推规则（纯本地）</button>
+        <button class="btn-light btn" type="submit" name="mode" value="hybrid" id="hybridInferBtn">样刊 + 稿约双源融合</button>
+        <button class="btn-light btn" type="submit" name="mode" value="auto" {{ 'disabled' if not ai_ok }}>AI 抽取稿约</button>
+        <button class="btn-light btn" type="submit" name="mode" value="manual">手工建库</button>
         <a class="btn-light btn" href="/journals" style="text-decoration:none">返回规则库</a>
       </div>
     </form>
@@ -135,18 +142,76 @@
 {% block script %}
 <script>
 const fileInput = document.getElementById('file');
-fileInput.addEventListener('change', () => {
+const dropEl = document.getElementById('drop');
+const jidInput = document.getElementById('jid');
+const exForm = document.getElementById('exForm');
+const existingIds = new Set({{ (existing|list)|tojson }});
+const updatePicked = () => {
   const f = fileInput.files[0];
   document.getElementById('fileName').textContent = f ? f.name : '点这里选文件';
-  document.getElementById('drop').classList.toggle('on', !!f);
+  dropEl.classList.toggle('on', !!f);
+};
+fileInput.addEventListener('change', updatePicked);
+['dragenter', 'dragover'].forEach(t => dropEl.addEventListener(t, e => {
+  e.preventDefault(); dropEl.classList.add('on');
+}));
+['dragleave', 'drop'].forEach(t => dropEl.addEventListener(t, e => {
+  e.preventDefault(); if (t === 'dragleave') dropEl.classList.toggle('on', !!(fileInput.files && fileInput.files.length));
+}));
+dropEl.addEventListener('drop', e => {
+  if (e.dataTransfer && e.dataTransfer.files.length) {
+    fileInput.files = e.dataTransfer.files;
+    updatePicked();
+  }
 });
-document.getElementById('exForm').addEventListener('submit', (event) => {
+const nameInput = document.getElementById('name');
+let jidTouched = false;
+function suggestJid(text) {
+  const ascii = (text || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  if (ascii.length >= 2) return ascii.slice(0, 24);
+  if ((text || '').trim()) {
+    let h = 0;
+    for (let i = 0; i < text.length; i++) h = ((h * 31) + text.charCodeAt(i)) >>> 0;
+    return 'j_' + h.toString(36).slice(0, 6);
+  }
+  return '';
+}
+if (jidInput) {
+  const jidNote = jidInput.closest('.field').querySelector('.note');
+  const origNote = jidNote.innerHTML;
+  const checkExisting = () => {
+    const val = jidInput.value.trim();
+    if (val && existingIds.has(val)) {
+      jidNote.innerHTML = '该代号已存在于正式规则库，发布时需确认覆盖。' + origNote;
+    } else {
+      jidNote.innerHTML = origNote;
+    }
+  };
+  jidInput.addEventListener('input', () => { jidTouched = true; checkExisting(); });
+  if (nameInput) {
+    nameInput.addEventListener('input', () => {
+      if (jidTouched && jidInput.value.trim()) return;
+      const s = suggestJid(nameInput.value);
+      if (s) { jidInput.value = s; checkExisting(); }
+    });
+  }
+}
+exForm.addEventListener('submit', (event) => {
   const manual = event.submitter && event.submitter.value === 'manual';
   document.getElementById('ovTitle').textContent = manual ? '正在读取稿约' : '正在读稿约';
   document.getElementById('ovText').innerHTML = manual
     ? '读取原文后生成基线草稿，不调用模型。<br>PDF 扫描件走本机 OCR，可能稍慢。'
     : '先读取稿约全文，再让模型逐条比对原文。<br>通常十几秒，稿约长的话会更久一点。';
+  exForm.querySelectorAll('button[type="submit"]').forEach(b => { b.disabled = true; });
   document.getElementById('overlay').classList.add('on');
+});
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    document.getElementById('overlay').classList.remove('on');
+    exForm.querySelectorAll('button[type="submit"]').forEach(b => {
+      if (b.value !== 'auto' || {{ 'true' if ai_ok else 'false' }}) b.disabled = false;
+    });
+  }
 });
 </script>
 {% endblock %}

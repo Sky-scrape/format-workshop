@@ -26,6 +26,8 @@ margin-bottom:18px}
 .field input,.field textarea{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 11px;
 font-size:var(--fs-body);color:var(--ink);background:#fff;outline:none;font-family:inherit;line-height:1.7}
 .field input:focus,.field textarea:focus{border-color:#a9c8ba;box-shadow:0 0 0 3px rgba(23,107,87,.08)}
+.field.is-err input,.field.is-err textarea{border-color:var(--danger);background:#fff9f8}
+.field.is-err input:focus,.field.is-err textarea:focus{border-color:var(--danger);box-shadow:0 0 0 3px rgba(164,75,63,.1)}
 .field textarea{min-height:96px;resize:vertical}
 .field .hint{font-size:var(--fs-aux);color:var(--ink3);margin-top:4px;line-height:1.7}
 .footer-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
@@ -45,7 +47,21 @@ font-size:var(--fs-aux);color:#7d3a30;line-height:1.9;margin:0 0 14px}
 font-size:var(--fs-aux);color:#6b5a33;line-height:1.9;margin:0 0 14px}
 .warn-box a.jump{color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:2px}
 .field:target{background:#fffdf2;border-radius:8px;box-shadow:0 0 0 4px #fffdf2;scroll-margin-top:18px}
-@media(max-width:900px){.fill-grid{grid-template-columns:1fr}.footer-grid{grid-template-columns:1fr}
+.ir-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.ir-filters{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.ir-search{border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:var(--fs-aux);min-width:180px;outline:none}
+.ir-list{max-height:360px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;background:#fff}
+.ir-row{display:grid;grid-template-columns:54px 1fr 168px;gap:10px;align-items:center;padding:8px 12px;border-top:1px solid var(--line2);font-size:var(--fs-aux)}
+.ir-row:first-child{border-top:0}
+.ir-row.is-uncertain{background:#fffcf4}
+.ir-row.is-dirty{background:#eef7f3}
+.ir-idx{color:var(--ink3);font-family:ui-monospace,Consolas,monospace}
+.ir-snip{color:var(--ink2);line-height:1.6;word-break:break-word}
+.ir-snip .tag{margin-left:6px;vertical-align:middle}
+.ir-sel{width:100%;border:1px solid var(--line);border-radius:6px;padding:5px 7px;font-size:var(--fs-aux);background:#fff;color:var(--ink)}
+.ir-ro{color:var(--ink3);font-size:var(--fs-aux);padding:4px 8px;background:var(--soft);border-radius:6px;text-align:center}
+.ir-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px}
+@media(max-width:900px){.fill-grid{grid-template-columns:1fr}.footer-grid{grid-template-columns:1fr}.ir-row{grid-template-columns:44px 1fr}.ir-sel,.ir-ro{grid-column:1/-1}
 .fill-shell{padding:18px 14px 44px}}
 </style>
 {% endblock %}
@@ -75,11 +91,17 @@ font-size:var(--fs-aux);color:#6b5a33;line-height:1.9;margin:0 0 14px}
     <ul style="margin:6px 0 0;padding-left:18px">{% for n in switch_notes %}<li>{{ n }}</li>{% endfor %}</ul>
     {% if handoff_prefill %}
     <div style="margin-top:10px">
-      <button type="button" class="btn ghost" id="handoff-fill"
+      <button type="button" class="btn btn-light" id="handoff-fill"
               data-text="{{ handoff_prefill|e }}">把原作者页信息填入首页脚注草稿</button>
       <span class="note" style="margin-left:8px">只填进「作者简介」输入框，提交前可改；不会自动写入成品。</span>
     </div>
     {% endif %}
+  </div>
+  {% endif %}
+
+  {% if memory_prefilled or memory_restored_blocks %}
+  <div class="skip-box" id="manuscriptMemoryBanner" style="background:#f2f9f6;border-color:#c6e2d8;color:#1b5a49">
+    <strong>已启用审稿返修记忆</strong>：{% if memory_prefilled %}已自动带入本篇稿件上次填写的 {{ memory_prefilled }} 项补录字段{% endif %}{% if memory_prefilled and memory_restored_blocks %}，并{% endif %}{% if memory_restored_blocks %}自动还原了 {{ memory_restored_blocks }} 处历史结构块纠偏{% endif %}。所有预填项均可在下方直接核对或修改，不改动原稿正文。
   </div>
   {% endif %}
 
@@ -102,31 +124,44 @@ font-size:var(--fs-aux);color:#6b5a33;line-height:1.9;margin:0 0 14px}
   <form method="post" id="fillForm">
     {# 换刊补录时把目标刊带回 POST；meta 要等渲染成功才改写 #}
     <input type="hidden" name="journal" value="{{ meta.journal }}">
+    <input type="hidden" name="prog_token" id="renderProgToken" value="">
     <div class="fill-grid">
       <section class="card">
-        <h2>已从稿子里识别</h2>
-        <p class="sub">这些不需要你重输；要改请直接在 Word 里改后重新上传。</p>
-        <dl class="kv">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <h2 style="margin:0">已从稿子里识别{% if meta_overridden %}<span class="tag t-ok" style="margin-left:8px">已纠偏</span>{% endif %}</h2>
+          <button type="button" class="btn btn-light btn-sm" id="toggleMetaEdit">纠偏元数据</button>
+        </div>
+        <p class="sub" style="margin-top:6px">解析识别有误时可点右上角「纠偏元数据」轻量修正展示与引用字段，不触碰正文。</p>
+        <dl class="kv" id="metaReadView">
           <div><dt>标题</dt><dd>{{ title or '—' }}</dd></div>
           <div><dt>署名</dt><dd>{{ authors or '—' }}</dd></div>
           <div><dt>中文摘要</dt><dd>{{ abstract_len }} 字</dd></div>
           <div><dt>关键词</dt><dd>{{ keywords[:40] or '—' }}</dd></div>
           <div><dt>内容块</dt><dd>{{ stats.get('body', '—') }} 段<i class="sep"></i>{{ stats.get('tables', '—') }} 表<i class="sep"></i>{{ stats.get('figures', '—') }} 图</dd></div>
         </dl>
+        <div id="metaEditView" hidden style="margin-top:10px;display:grid;gap:10px">
+          <div class="field" style="margin:0"><label><b>标题（纠偏）</b></label><input type="text" name="meta_title" value="{{ saved.get('meta_title', '') }}" placeholder="{{ title or '留空则沿用原识别结果' }}"></div>
+          <div class="field" style="margin:0"><label><b>署名（纠偏）</b></label><input type="text" name="meta_authors" value="{{ saved.get('meta_authors', '') }}" placeholder="{{ authors or '留空则沿用原识别结果' }}"></div>
+          <div class="field" style="margin:0"><label><b>关键词（纠偏）</b></label><input type="text" name="meta_keywords" value="{{ saved.get('meta_keywords', '') }}" placeholder="{{ keywords or '留空则沿用原识别结果' }}"></div>
+        </div>
       </section>
 
       <section class="card">
         <h2>缺失要件 <span>只有该刊要求、而稿子里没有的才会出现</span></h2>
         {% if not fields %}<p class="sub">该刊要求的组成部分都已具备，这里没有要补的。</p>{% endif %}
         {% for f in fields %}
-        <div class="field" id="field-{{ f.key }}">
-          <label><b>{{ f.label }}</b>
+        {% set is_err = submit_blocked and f.key in blocking_anchors %}
+        <div class="field{% if is_err %} is-err{% endif %}" id="field-{{ f.key }}">
+          <label for="input-{{ f.key }}"><b>{{ f.label }}</b>
             {% if f.need %}<span class="badge-need">该刊必备<i class="sep"></i>缺失</span>{% else %}<span class="badge-has">已有，可改</span>{% endif %}
+            {% if ai_on and f.key in ('english_title', 'english_abstract', 'english_keywords') %}
+            <button type="button" class="btn btn-light btn-sm js-ai-draft" data-field="{{ f.key }}" style="margin-left:auto;padding:2px 9px;font-size:12px">AI 起草草稿</button>
+            {% endif %}
           </label>
           {% if f.key == 'english_abstract' %}
-          <textarea name="{{ f.key }}" placeholder="粘贴你已定稿的英文摘要，工具不会替你翻译或改写">{{ f.value }}</textarea>
+          <textarea id="input-{{ f.key }}" name="{{ f.key }}"{% if is_err %} aria-invalid="true"{% endif %} placeholder="粘贴你已定稿的英文摘要，工具不会替你翻译或改写">{{ f.value }}</textarea>
           {% else %}
-          <input type="text" name="{{ f.key }}" value="{{ f.value }}" placeholder="{{ f.hint }}">
+          <input id="input-{{ f.key }}" type="text" name="{{ f.key }}" value="{{ f.value }}"{% if is_err %} aria-invalid="true"{% endif %} placeholder="{{ f.hint }}">
           {% endif %}
           {% if f.hint and f.key == 'english_abstract' %}<div class="hint">{{ f.hint }}</div>{% endif %}
         </div>
@@ -162,31 +197,73 @@ font-size:var(--fs-aux);color:#6b5a33;line-height:1.9;margin:0 0 14px}
     </section>
     {% endif %}
 
-    {# 个人信息按 placement 逐组说明：署名行、首页脚注、另附文件、独立标题页
-       各自落在稿件的不同位置，旧页面把它们一律说成「投稿系统里填」是错的。
-       author_page 已由上方表单收集时不再重复列清单。 #}
-    {% for g in placement_groups %}
-    {% if not (g.key == 'author_page' and author_fields) %}
-    <section class="card" style="margin-bottom:14px">
-      <h2>{{ g.title }} <span>{{ g.desc }}</span></h2>
-      {% if g.key == 'author_page' %}
-      <p class="sub">该刊声明的作者信息页字段；能从稿件带出的项不再重问。</p>
-      {% elif g.key in ('submission_system', 'other') %}
-      <p class="sub">如实现在系统里填或按编辑部要求处理，工具不收集、不保存这些信息。</p>
-      {% endif %}
-      <ul class="checklist">
-        {% for p in g['items'] %}
-        <li>{{ p.label }}{% if p.required %}（该刊必填）{% endif %}{% if p.prefill %}（已从稿件带出）{% endif %}{% if p.note %}<i class="sep"></i>{{ p.note }}{% endif %}</li>
+    {# 个人信息按 placement 逐组说明：用渐进披露折叠卡片降低单屏压迫感，默认收起参考清单 #}
+    {% if placement_groups %}
+    <details class="card-fold">
+      <summary>该刊个人信息归位清单（参考）<span class="fold-hint">共 {{ placement_groups|length }} 组位置说明，点击展开</span></summary>
+      <div class="fold-body">
+        {% for g in placement_groups %}
+        {% if not (g.key == 'author_page' and author_fields) %}
+        <div style="margin-bottom:14px">
+          <h3 style="font-size:var(--fs-body);margin:0 0 4px">{{ g.title }} <span style="font-weight:400;color:var(--ink3);font-size:var(--fs-aux)">{{ g.desc }}</span></h3>
+          {% if g.key == 'author_page' %}
+          <p class="sub">该刊声明的作者信息页字段；能从稿件带出的项不再重问。</p>
+          {% elif g.key in ('submission_system', 'other') %}
+          <p class="sub">如实现在系统里填或按编辑部要求处理，工具不收集、不保存这些信息。</p>
+          {% endif %}
+          <ul class="checklist">
+            {% for p in g['items'] %}
+            <li>{{ p.label }}{% if p.required %}（该刊必填）{% endif %}{% if p.prefill %}（已从稿件带出）{% endif %}{% if p.note %}<i class="sep"></i>{{ p.note }}{% endif %}</li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
         {% endfor %}
-      </ul>
-    </section>
+      </div>
+    </details>
+    {% else %}
+    <details class="card-fold">
+      <summary>作者页与投稿系统<span class="fold-hint">该刊没有额外声明的个人信息字段</span></summary>
+      <div class="fold-body"><p class="sub" style="margin:0">该刊规则集没有声明额外的个人信息字段。</p></div>
+    </details>
     {% endif %}
-    {% endfor %}
-    {% if not placement_groups %}
-    <section class="card" style="margin-bottom:14px">
-      <h2>作者页与投稿系统 <span>没有额外要求</span></h2>
-      <p class="sub">该刊规则集没有声明额外的个人信息字段。</p>
-    </section>
+
+    {% if ir_outline and ir_outline['items'] %}
+    <details class="card-fold" id="irOutlineFold">
+      <summary>文档结构大纲与块类型纠偏（高级，可选）<span class="fold-hint">共 {{ ir_outline.total }} 块 · {{ ir_outline.structure_count }} 处结构块{% if ir_outline.uncertain_count %} · {{ ir_outline.uncertain_count }} 处建议复核{% endif %}</span></summary>
+      <div class="fold-body">
+        <p class="sub" style="margin-top:0">如果自动识别把某段正文错判成了标题，或把表题/图题错判成了正文，可直接在这里改块类型。只改排版角色，绝不改动正文文字。</p>
+        <div class="ir-toolbar">
+          <div class="ir-filters">
+            <button type="button" class="filter-btn on" data-ir-mode="structure">关键结构块</button>
+            <button type="button" class="filter-btn" data-ir-mode="uncertain">建议复核 ({{ ir_outline.uncertain_count }})</button>
+            <button type="button" class="filter-btn" data-ir-mode="all">全部段落 ({{ ir_outline.total }})</button>
+          </div>
+          <input type="search" class="ir-search" id="irSearch" placeholder="按文字片段筛选…" aria-label="筛选文档结构块">
+        </div>
+        <div class="ir-list" id="irOutlineList">
+          {% for it in ir_outline['items'] %}
+          <div class="ir-row{% if it.uncertain %} is-uncertain{% endif %}" data-idx="{{ it.idx }}" data-structure="{{ '1' if it.is_structure else '0' }}" data-uncertain="{{ '1' if it.uncertain else '0' }}" data-text="{{ it.snippet|lower|e }}"{% if not it.is_structure %} hidden{% endif %}>
+            <span class="ir-idx">#{{ it.idx }}</span>
+            <span class="ir-snip">{{ it.snippet }}{% if it.uncertain %}<span class="tag t-part">待确认</span>{% endif %}{% if it.manual %}<span class="tag t-ok">已纠偏</span>{% endif %}</span>
+            {% if it.editable %}
+            <select class="ir-sel" data-idx="{{ it.idx }}" data-orig="{{ it.type }}" aria-label="块 {{ it.idx }} 类型">
+              {% for opt in ir_outline.types %}
+              <option value="{{ opt.value }}"{% if opt.value == it.type %} selected{% endif %}>{{ opt.label }}</option>
+              {% endfor %}
+            </select>
+            {% else %}
+            <span class="ir-ro">{{ it.label }}</span>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        <div class="ir-foot">
+          <span class="note" id="irDirtyStatus">尚未修改任何块类型</span>
+          <button type="button" class="btn btn-light btn-sm" id="saveIrOutlineBtn" disabled>保存结构纠偏</button>
+        </div>
+      </div>
+    </details>
     {% endif %}
 
     {% if citation_offered %}
@@ -218,37 +295,159 @@ font-size:var(--fs-aux);color:#6b5a33;line-height:1.9;margin:0 0 14px}
     </label>
     {% endif %}
 
-    <div class="actions">
-      <button class="btn" type="submit">开始排版<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10h13M11 5l5 5-5 5"/></svg></button>
-      <span class="note">补录项可留空；表单能补的缺件在下方填，补不了的需先在 Word 原稿补齐。</span>
+    <div class="sticky-submit">
+      <div class="sticky-meta{% if blocking %} warn{% endif %}" id="stickyMeta">
+        {% if blocking %}当前还差 <b>{{ blocking|length }}</b> 项必备要件（填完即可排版）{% else %}必备要件已齐，<b>可以直接开始排版</b>{% endif %}
+      </div>
       {% if has_preflight %}
-      <a class="btn btn-light" style="text-decoration:none" href="{{ url_for('download', job=job, kind='preflight') }}">先不排版，仅下载体检报告</a>
+      <a class="btn btn-light btn-sm" style="text-decoration:none" href="{{ url_for('download', job=job, kind='preflight') }}">先不排版，仅下载体检报告</a>
       {% endif %}
+      <button class="btn" type="submit">开始排版<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10h13M11 5l5 5-5 5"/></svg></button>
     </div>
   </form>
 </div>
 <div class="processing-overlay" id="renderOverlay" hidden role="status" aria-live="polite">
-  <div class="processing-card"><div class="spinner"></div><h2>正在按目标刊排版</h2><p>注入补录内容、生成审计报告，请稍候</p><div class="processing-note">排版期间请保持此页面打开，正文内容不会被改写</div></div>
+  <div class="processing-card"><div class="spinner"></div><h2>正在按目标刊排版</h2><p>注入补录内容、生成审计报告，请稍候</p><div class="stage-pill" id="renderStage" hidden></div><div class="processing-note">排版期间请保持此页面打开，正文内容不会被改写</div></div>
 </div>
 {% endblock %}
 {% block script %}
 <script>
-/* 防重复提交：双击第二个请求会被后端的任务锁挡回「正在处理」页，前端
-   先把按钮禁掉、盖遮罩，让用户根本没机会发第二次（F11）。 */
+/* 已识别元数据纠偏切换 */
+const toggleMetaBtn=document.getElementById('toggleMetaEdit');
+const metaEditView=document.getElementById('metaEditView');
+if(toggleMetaBtn&&metaEditView){
+  toggleMetaBtn.addEventListener('click',()=>{
+    const opening=metaEditView.hidden;
+    metaEditView.hidden=!opening;
+    toggleMetaBtn.textContent=opening?'收起纠偏':'纠偏元数据';
+  });
+}
+/* 防重复提交 + 真实阶段进度轮询 */
+let stopRenderPoll=null;
 const fillForm=document.getElementById('fillForm');
-if(fillForm)fillForm.addEventListener('submit',()=>{const b=fillForm.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;document.getElementById('renderOverlay').hidden=false});
-window.addEventListener('pageshow',event=>{if(event.persisted){const b=fillForm&&fillForm.querySelector('button[type="submit"]');if(b)b.disabled=false;const o=document.getElementById('renderOverlay');if(o)o.hidden=true}});
+if(fillForm)fillForm.addEventListener('submit',()=>{const b=fillForm.querySelector('button[type="submit"]');if(b.disabled)return;b.disabled=true;const tok=window.newProgressToken?window.newProgressToken():'';const tokIn=document.getElementById('renderProgToken');if(tokIn)tokIn.value=tok;const stEl=document.getElementById('renderStage');if(stEl){stEl.hidden=true;stEl.textContent='';}if(window.startProgressPoll&&tok)stopRenderPoll=window.startProgressPoll(tok,stEl);document.getElementById('renderOverlay').hidden=false});
+window.addEventListener('pageshow',event=>{if(event.persisted){if(stopRenderPoll)stopRenderPoll();const b=fillForm&&fillForm.querySelector('button[type="submit"]');if(b)b.disabled=false;const o=document.getElementById('renderOverlay');if(o)o.hidden=true}});
 /* 换刊承接：把原作者页已填字段拼好的草稿填进首页脚注的「作者简介」。
    只改输入框的值，用户看得到、改得动，提交前不会写入任何成品。 */
 const handoff=document.getElementById('handoff-fill');
 if(handoff)handoff.addEventListener('click',()=>{
-  const input=document.querySelector('input[name="author_bio"]');
+  const input=document.querySelector('input[name="author_bio"],textarea[name="author_bio"]');
   if(!input)return;
   const text=handoff.dataset.text||'';
   if(!text)return;
   input.value=input.value.trim()?input.value.trim()+'；'+text:text;
   input.focus();
   input.scrollIntoView({behavior:'smooth',block:'center'});
+  toast('已填入「作者简介」草稿，提交前可修改');
+});
+document.querySelectorAll('.warn-box a.jump').forEach(a=>a.addEventListener('click',()=>{
+  const target=document.querySelector(a.getAttribute('href'));
+  const el=target&&target.querySelector('input,textarea');
+  if(el)setTimeout(()=>el.focus(),60);
+}));
+document.querySelectorAll('.field.is-err input,.field.is-err textarea').forEach(el=>{
+  el.addEventListener('input',()=>{
+    if(el.value.trim()){el.removeAttribute('aria-invalid');el.closest('.field').classList.remove('is-err')}
+  });
+});
+{% if submit_blocked %}
+const firstErr=document.querySelector('.field.is-err input,.field.is-err textarea');
+if(firstErr){firstErr.focus({preventScroll:true});firstErr.closest('.field').scrollIntoView({behavior:'smooth',block:'center'})}
+{% endif %}
+/* 交互式 IR 结构大纲筛选与保存 */
+(function(){
+  const list=document.getElementById('irOutlineList');
+  if(!list)return;
+  const rows=[...list.querySelectorAll('.ir-row')];
+  const modeBtns=[...document.querySelectorAll('[data-ir-mode]')];
+  const searchEl=document.getElementById('irSearch');
+  const saveBtn=document.getElementById('saveIrOutlineBtn');
+  const statusEl=document.getElementById('irDirtyStatus');
+  let mode='structure';
+  const dirty={};
+  function applyFilter(){
+    const q=(searchEl&&searchEl.value||'').trim().toLowerCase();
+    rows.forEach(r=>{
+      const matchMode=mode==='all'||(mode==='structure'&&r.dataset.structure==='1')||(mode==='uncertain'&&r.dataset.uncertain==='1')||r.classList.contains('is-dirty');
+      const matchQ=!q||(r.dataset.text||'').includes(q);
+      r.hidden=!(matchMode&&matchQ);
+    });
+  }
+  modeBtns.forEach(b=>b.addEventListener('click',()=>{
+    mode=b.dataset.irMode;
+    modeBtns.forEach(x=>x.classList.toggle('on',x===b));
+    applyFilter();
+  }));
+  if(searchEl)searchEl.addEventListener('input',applyFilter);
+  list.querySelectorAll('.ir-sel').forEach(sel=>{
+    sel.addEventListener('change',()=>{
+      const idx=sel.dataset.idx,orig=sel.dataset.orig,val=sel.value;
+      const row=sel.closest('.ir-row');
+      if(val===orig){delete dirty[idx];row.classList.remove('is-dirty');}
+      else{dirty[idx]=val;row.classList.add('is-dirty');}
+      const n=Object.keys(dirty).length;
+      if(saveBtn)saveBtn.disabled=n===0;
+      if(statusEl)statusEl.textContent=n?('待保存 '+n+' 处结构纠偏'):'尚未修改任何块类型';
+    });
+  });
+  if(saveBtn)saveBtn.addEventListener('click',()=>{
+    const n=Object.keys(dirty).length;
+    if(!n)return;
+    saveBtn.disabled=true;
+    saveBtn.textContent='正在保存…';
+    fetch('/job/{{ job }}/ir-outline',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({overrides:dirty})
+    }).then(r=>r.json()).then(d=>{
+      saveBtn.textContent='保存结构纠偏';
+      if(d&&d.ok){
+        Object.keys(dirty).forEach(k=>{
+          const sel=list.querySelector('.ir-sel[data-idx="'+k+'"]');
+          if(sel){sel.dataset.orig=dirty[k];sel.closest('.ir-row').classList.remove('is-dirty');}
+          delete dirty[k];
+        });
+        if(statusEl)statusEl.textContent=d.message||'已保存结构纠偏';
+        toast(d.message||'已保存结构纠偏');
+      }else{
+        saveBtn.disabled=false;
+        toast((d&&d.message)||'保存失败，请重试');
+      }
+    }).catch(()=>{
+      saveBtn.disabled=false;
+      saveBtn.textContent='保存结构纠偏';
+      toast('保存请求失败，请重试');
+    });
+  });
+})();
+/* 显式点击触发的补录字段 AI 起草（只填输入框，提交前可自由审校） */
+document.querySelectorAll('.js-ai-draft').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    const field=btn.dataset.field;
+    const input=document.getElementById('input-'+field);
+    if(!field||!input)return;
+    btn.disabled=true;
+    const oldTxt=btn.textContent;
+    btn.textContent='正在起草…';
+    fetch('/job/{{ job }}/ai/draft-field',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({field})
+    }).then(r=>r.json()).then(d=>{
+      btn.disabled=false;btn.textContent=oldTxt;
+      if(d&&d.ok&&d.draft){
+        input.value=d.draft;
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        input.focus();
+        toast('已生成草稿并填入输入框，请务必逐字审校后再排版');
+      }else{
+        toast((d&&d.message)||'AI 起草失败');
+      }
+    }).catch(()=>{
+      btn.disabled=false;btn.textContent=oldTxt;
+      toast('AI 起草请求失败');
+    });
+  });
 });
 </script>
 {% endblock %}

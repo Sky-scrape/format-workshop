@@ -19,7 +19,7 @@ from pathlib import Path
 
 def _replace_with_retry(src, dst):
     """os.replace 的 Windows 有限退避：并发的两个替换者在同一目标上短暂
-    互斥，MoveFileEx 偶发 PermissionError（FX1 实测 0.247s 内退得过去）。
+    互斥，MoveFileEx 偶发 PermissionError（实测 0.247s 内退得过去）。
     参数与 app.py 的 replace_with_retry 同款——同一结论不抄成两样。"""
     delays = (0.02, 0.04, 0.08, 0.1, 0.2)
     for attempt in range(5):
@@ -40,7 +40,7 @@ def write_text(path, text, encoding="utf-8"):
     threaded 服务下两个 /settings/shell 并发、closing 与 reap 兜底同时
     save_window_state）共用一个固定临时名会互相踩，先落位的 os.replace 把
     临时文件挪走，另一个写者对已不存在的路径替换，当场 FileNotFoundError。
-    app.py 的 write_json_atomic 为同一类并发把临时名改成随机后缀在先（评审⑤），
+    app.py 的 write_json_atomic 为同一类并发把临时名改成随机后缀在先，
     这层 helper 必须同一结论。失败时 finally 把临时文件收走，不留垃圾。
     """
     p = Path(path)

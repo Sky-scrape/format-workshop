@@ -88,7 +88,7 @@ def find_iscc(explicit=None):
 def main():
     ap = argparse.ArgumentParser()
     # 版本真源在 app.py 的 APP_VERSION（经 tools/app_version.py 解析）；
-    # 曾经默认值在这里另写一份 1.0.0，两处一漂移产物就对不上号（D-10）
+    # 曾经默认值在这里另写一份 1.0.0，两处一漂移产物就对不上号
     ap.add_argument("--version", default=appver.app_version())
     ap.add_argument("--iscc", default=None, help="ISCC.exe 路径（默认自动探测）")
     ap.add_argument("--source", default=None,
@@ -107,7 +107,7 @@ def main():
         shutil.rmtree(stale)
     (portable / "outputs").mkdir()
 
-    # 旧版 build_portable 可能已把根目录内部文档拷进包里（D-08）：进
+    # 旧版 build_portable 可能已把根目录内部文档拷进包里：进
     # Program Files 前清掉，白名单见 tools/package_docs.py
     strip_private_docs(portable)
 

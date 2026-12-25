@@ -4,33 +4,15 @@
 按 Elsevier 变体处理（两者都是作者-年份制，差异只在标点与年份位置）。
 """
 
-from .common import (Build, add_italic_title, doi_of, initials_text, period,
-                     split_name, year_of)
-
-
-def _author(name, spaced=True):
-    sur, initials = split_name(name)
-    ini = initials_text(initials, spaced=spaced)
-    return f"{sur}, {ini}".strip().rstrip(",") if ini else sur
+from .common import (Build, add_italic_title, author_list, doi_of, period,
+                     year_of)
 
 
 def _authors(names, variant):
-    names = [n for n in names if n]
-    if not names:
-        return ""
+    """Wiley 两名用 and；Elsevier 两名用逗号、三名以上用 and。"""
     if variant == "wiley":
-        parts = [_author(n) for n in names]
-        if len(parts) == 1:
-            return parts[0]
-        if len(parts) == 2:
-            return f"{parts[0]} and {parts[1]}"
-        return ", ".join(parts[:-1]) + " and " + parts[-1]
-    parts = [_author(n, spaced=False) for n in names]
-    if len(parts) == 1:
-        return parts[0]
-    if len(parts) == 2:
-        return f"{parts[0]}, {parts[1]}"
-    return ", ".join(parts[:-1]) + " and " + parts[-1]
+        return author_list(names, " and ", " and ")
+    return author_list(names, ", ", " and ", spaced=False)
 
 
 def _journal(entry, b, variant):

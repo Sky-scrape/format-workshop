@@ -1,0 +1,240 @@
+{% extends "base.html" %}
+{% block title %}多刊横向预体检 · 格式工坊{% endblock %}
+{% block style %}
+<style>
+.mx-shell{padding:30px 34px 70px;max-width:1240px;margin:auto}
+.mx-head{margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.mx-head h1{font-family:"Songti SC",SimSun,serif;font-size:var(--fs-page);font-weight:600;margin:0 0 6px}
+.mx-head p{font-size:var(--fs-body);color:var(--ink3);margin:0;line-height:1.9}
+.mx-pick-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.mx-pick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;max-height:280px;overflow:auto;padding:2px}
+.mx-jopt{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:9px;padding:8px 11px;cursor:pointer;background:#fff;font-size:var(--fs-aux);transition:.15s}
+.mx-jopt:hover{border-color:#aac4b7;background:#fafdfb}
+.mx-jopt.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.mx-jopt input{accent-color:var(--accent);margin:0}
+.mx-jopt strong{font-size:var(--fs-body);font-weight:500;display:block}
+.mx-jopt small{color:var(--ink3);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px}
+@media(max-width:680px){.mx-shell{padding:20px 14px 50px}}
+</style>
+{% endblock %}
+{% block body %}
+<div class="mx-shell">
+  <div class="subtabs" aria-label="期刊库视图切换">
+    <a class="subtab" href="/query">格式查询与对比</a>
+    <a class="subtab" href="/journals">全部期刊规则</a>
+    <a class="subtab on" href="/triage-matrix">多刊预体检</a>
+    <div class="subtabs-right">
+      <a class="btn btn-light btn-sm" href="/journals/new">+ 从稿约新建</a>
+    </div>
+  </div>
+
+  <div class="mx-head">
+    <h1>多刊横向预体检</h1>
+    <p>上传一篇成稿（或复用已有任务），勾选 2–6 本意向目标刊，一次性横向对照字数红线、必备要件、引用体系与匿名风险，帮你在正式排版前先做投稿决策。本页只读不改字。</p>
+  </div>
+
+  {% if error %}<div class="flash bad">{{ error }}</div>{% endif %}
+
+  <form class="card" method="post" action="/triage-matrix" enctype="multipart/form-data" id="mxForm">
+    {% if job_id and source_name %}
+    <input type="hidden" name="job" value="{{ job_id }}">
+    <div class="flash ok" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <span>当前复用本机稿件：<strong>{{ source_name }}</strong>（无需重复上传）</span>
+      <a class="btn btn-light btn-sm" href="/triage-matrix">改传新稿件</a>
+    </div>
+    {% else %}
+    <div style="margin-bottom:16px">
+      <label class="drop" id="mxDrop" style="min-height:110px;max-height:140px">
+        <input type="file" name="file" id="mxFile" accept=".docx,.doc" required>
+        <strong>选择或拖入论文稿件（.docx / .doc）</strong>
+        <span id="mxFileName">点击选择文件，本地解析后立即与所选期刊对撞</span>
+      </label>
+    </div>
+    {% endif %}
+
+    <div class="mx-pick-tools">
+      <div class="search" style="max-width:300px">
+        <input type="search" id="mxSearch" placeholder="搜刊名、英文名或代号…">
+      </div>
+      <button type="button" class="filter-btn on" data-mx-lang="all">全部</button>
+      <button type="button" class="filter-btn" data-mx-lang="zh">中文刊</button>
+      <button type="button" class="filter-btn" data-mx-lang="en">英文刊</button>
+      <span id="mxCount" style="margin-left:auto;font-size:var(--fs-aux);color:var(--ink3)">已选 {{ selected|length }} / 6 本</span>
+    </div>
+
+    <div class="mx-pick-grid" id="mxGrid">
+      {% for j in journals %}
+      {% set is_sel = j.id in selected %}
+      <label class="mx-jopt {{ 'on' if is_sel else '' }}" data-lang="{{ 'en' if j.lang == 'en' else 'zh' }}" data-search="{{ (j.id ~ ' ' ~ j.name ~ ' ' ~ (j.en or ''))|lower }}">
+        <input type="checkbox" name="journals" value="{{ j.id }}" {% if is_sel %}checked{% endif %}>
+        <div style="min-width:0">
+          <strong>{{ j.name }}</strong>
+          {% if j.en %}<small>{{ j.en }}</small>{% endif %}
+        </div>
+      </label>
+      {% endfor %}
+    </div>
+
+    <div style="margin-top:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button class="btn" type="submit" id="mxSubmit">开始多刊预体检</button>
+      <span style="font-size:var(--fs-aux);color:var(--ink3)">仅读取结构与字数，不生成排版成品，秒级出结果</span>
+    </div>
+  </form>
+
+  {% if results %}
+  <div class="card" style="padding:0;overflow:hidden">
+    <div style="padding:16px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+      <div>
+        <h2 style="margin:0;font-size:var(--fs-title)">横向预体检结果 · {{ source_name }}</h2>
+        <span style="font-size:var(--fs-aux);color:var(--ink3)">共对照 {{ results|length }} 本期刊</span>
+      </div>
+      {% if job_id %}
+      <form method="post" action="/job/{{ job_id }}/batch-export" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        {% for r in results[:5] %}
+        <input type="hidden" name="journals" value="{{ r.jid }}">
+        {% endfor %}
+        <button class="btn btn-sm" type="submit" id="batchExportBtn">一键批量导出已选期刊成品 (.zip)</button>
+      </form>
+      {% endif %}
+    </div>
+    <div class="table-wrap">
+      <table class="matrix-table">
+        <thead>
+          <tr>
+            <th>目标期刊</th>
+            <th>必备缺项</th>
+            <th>总字数对照</th>
+            <th>摘要字数</th>
+            <th>引用体系</th>
+            <th>匿名与风险</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in results %}
+          <tr>
+            <td><strong>{{ r.name }}</strong>{% if r.en %}<div style="font-size:var(--fs-aux);color:var(--ink3)">{{ r.en }}</div>{% endif %}</td>
+            <td>
+              {% if r.missing %}
+              <span class="pill-bad">缺 {{ r.missing|length }} 项</span>
+              <div style="font-size:var(--fs-aux);color:var(--ink3);margin-top:4px">{{ r.missing|join('、') }}</div>
+              {% else %}
+              <span class="pill-ok">齐全</span>
+              {% endif %}
+            </td>
+            <td>
+              {% set tl = r.total_limit %}
+              {% if tl %}
+                {% if tl.over > 0 %}
+                <span class="pill-bad">超 {{ "{:,}".format(tl.over) }} 字</span>
+                {% elif tl.under %}
+                <span class="pill-warn">少 {{ "{:,}".format(tl.under) }} 字</span>
+                {% else %}
+                <span class="pill-ok">合规</span>
+                {% endif %}
+                <div style="font-size:var(--fs-aux);color:var(--ink3);margin-top:4px">{{ "{:,}".format(tl.actual) }} / {{ "{:,}".format(tl.hi or tl.value or 0) }}</div>
+              {% else %}
+              <span style="color:var(--ink3)">未声明上限</span>
+              {% endif %}
+            </td>
+            <td>
+              {% set al = r.abstract_limit %}
+              {% if al and al.found %}
+                {% if al.over > 0 %}
+                <span class="pill-warn">超 {{ al.over }} 字</span>
+                {% elif al.under %}
+                <span class="pill-warn">少 {{ al.under }} 字</span>
+                {% else %}
+                <span class="pill-ok">合规</span>
+                {% endif %}
+                <div style="font-size:var(--fs-aux);color:var(--ink3);margin-top:4px">{{ al.actual }} 字</div>
+              {% else %}
+              <span style="color:var(--ink3)">—</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.citation.ok is sameas true %}
+              <span class="pill-ok">一致</span>
+              {% elif r.citation.ok is sameas false %}
+              <span class="pill-warn">需重排</span>
+              {% else %}
+              <span style="color:var(--ink3)">未检出</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if r.anon_required %}<span class="pill-warn">要求匿名</span>{% else %}<span style="color:var(--ink3)">不强制</span>{% endif %}
+              {% if r.anon_risk_count %}<div style="font-size:var(--fs-aux);color:var(--gold);margin-top:4px">正文检出 {{ r.anon_risk_count }} 处泄露风险</div>{% endif %}
+            </td>
+            <td>
+              {% if job_id %}
+              <a class="btn btn-sm" href="/job/{{ job_id }}/details?journal={{ r.jid }}">按此刊排版</a>
+              {% else %}
+              <a class="btn btn-light btn-sm" href="/workspace?journal={{ r.jid }}">去排版</a>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+{% block script %}
+<script>
+(function(){
+  var fileInput = document.getElementById('mxFile');
+  var dropEl = document.getElementById('mxDrop');
+  if (fileInput && dropEl) {
+    var upd = function(){
+      var f = fileInput.files && fileInput.files[0];
+      document.getElementById('mxFileName').textContent = f ? ('已选：' + f.name) : '点击选择文件，本地解析后立即与所选期刊对撞';
+      dropEl.classList.toggle('on', !!f);
+    };
+    fileInput.addEventListener('change', upd);
+    ['dragenter','dragover'].forEach(function(ev){ dropEl.addEventListener(ev, function(e){ e.preventDefault(); dropEl.classList.add('on'); }); });
+    ['dragleave','drop'].forEach(function(ev){ dropEl.addEventListener(ev, function(e){ e.preventDefault(); }); });
+    dropEl.addEventListener('drop', function(e){
+      if (e.dataTransfer && e.dataTransfer.files.length) { fileInput.files = e.dataTransfer.files; upd(); }
+    });
+  }
+  var lang = 'all';
+  var search = document.getElementById('mxSearch');
+  var grid = document.getElementById('mxGrid');
+  var countEl = document.getElementById('mxCount');
+  function refreshCount(){
+    var n = grid.querySelectorAll('input[type="checkbox"]:checked').length;
+    countEl.textContent = '已选 ' + n + ' / 6 本';
+  }
+  function filterGrid(){
+    var q = (search.value || '').trim().toLowerCase();
+    grid.querySelectorAll('.mx-jopt').forEach(function(item){
+      var okLang = (lang === 'all') || (item.dataset.lang === lang);
+      var okQ = !q || (item.dataset.search || '').indexOf(q) !== -1;
+      item.hidden = !(okLang && okQ);
+    });
+  }
+  search.addEventListener('input', filterGrid);
+  document.querySelectorAll('[data-mx-lang]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      lang = btn.dataset.mxLang;
+      document.querySelectorAll('[data-mx-lang]').forEach(function(b){ b.classList.toggle('on', b === btn); });
+      filterGrid();
+    });
+  });
+  grid.addEventListener('change', function(e){
+    var cb = e.target;
+    if (cb.type !== 'checkbox') return;
+    var checked = grid.querySelectorAll('input[type="checkbox"]:checked');
+    if (checked.length > 6) {
+      cb.checked = false;
+      toast('一次最多对照 6 本期刊');
+      return;
+    }
+    cb.closest('.mx-jopt').classList.toggle('on', cb.checked);
+    refreshCount();
+  });
+})();
+</script>
+{% endblock %}

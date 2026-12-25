@@ -97,6 +97,62 @@ def prefill(existing=None):
     return out, len(out)
 
 
+FIELD_LABELS = {
+    "author_name": "作者姓名",
+    "english_authors": "英文作者名",
+    "english_affiliation": "英文单位",
+    "affiliation_zh": "中文单位",
+    "affiliation": "单位",
+    "email": "电子邮箱",
+    "author_email": "作者邮箱",
+    "corresponding": "通讯作者",
+    "phone": "联系电话",
+    "contact": "联系方式",
+    "contact_address": "联系地址",
+    "mailing_address": "通讯地址",
+    "postcode": "邮政编码",
+    "orcid": "ORCID",
+    "author_birth": "出生年月",
+    "author_gender": "性别",
+    "author_title": "职称",
+    "author_degree": "学历/学位",
+    "author_city": "所在城市",
+    "author_hometown": "籍贯",
+    "organization_and_position": "单位与职务",
+    "professional_title": "职称",
+    "highest_degree": "最高学位",
+    "research_direction": "研究方向",
+    "author_bio": "作者简介",
+}
+
+
+def update_field(key, value):
+    """更新或删除单个可复用身份字段（留空即删除）。"""
+    if key not in REUSABLE_KEYS:
+        return False
+    data = load()
+    val = (value or "").strip() if isinstance(value, str) else ""
+    if len(val) > MAX_VALUE:
+        return False
+    if val:
+        data["fields"][key] = val
+    else:
+        data["fields"].pop(key, None)
+    _write(data)
+    return True
+
+
+def delete_field(key):
+    """删除单条已保存的身份字段。"""
+    if key not in REUSABLE_KEYS:
+        return False
+    data = load()
+    if key in data["fields"]:
+        data["fields"].pop(key, None)
+        _write(data)
+    return True
+
+
 def clear():
     """一键清除：删除档案文件（含启用标记）。"""
     try:

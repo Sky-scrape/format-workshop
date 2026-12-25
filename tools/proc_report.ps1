@@ -10,8 +10,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Root
 )
 
-# -Root scopes the report to this project, same rule as kill_by_cmdline.ps1
-# (F48): another project's python processes carrying the same keywords
+# -Root scopes the report to this project, same rule as kill_by_cmdline.ps1:
+# another project's python processes carrying the same keywords
 # (app.py / keepalive / desktop.py) used to be reported as ours.
 $rootPath = $Root.TrimEnd('\')
 $procs = @(Get-CimInstance Win32_Process | Where-Object {

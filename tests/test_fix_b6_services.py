@@ -338,7 +338,7 @@ def test_history_row_has_delete_with_confirm(client, light_job):
     html = client.get("/history").get_data(as_text=True)
     assert f"/job/{light_job.name}/delete" in html
     assert "删除" in html
-    assert "confirm(" in html
+    assert ("data-confirm=" in html) or ("confirm(" in html)
 
 
 def test_delete_route_removes_job_dir(client, work, light_job):

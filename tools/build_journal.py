@@ -62,7 +62,7 @@ def remove_old_pdf(pdf):
         pdf.unlink()
     except FileNotFoundError:
         # exists() 检查与 unlink 之间文件可能被外部删掉——旧件已不在，
-        # 清理目的已达成，按已删除继续，不裸 traceback（FDOC2 残留）。
+        # 清理目的已达成，按已删除继续，不裸 traceback。
         pass
     except PermissionError:
         print(f"失败：旧 PDF {pdf} 被占用（通常是阅读器开着它），"
@@ -78,8 +78,7 @@ def convert_pdf(soffice, sample, pdf, timeout=SOFFICE_TIMEOUT):
     3. 退出码 0 但 PDF 没落盘 → 显式失败。漂移的样板比没有样板更糟，
        宁可让 build 以非零退出，也不带着过期预览假装「完成」。
     """
-    if pdf.exists():
-        remove_old_pdf(pdf)
+    remove_old_pdf(pdf)
     run([soffice, "--headless", "--convert-to", "pdf",
          "--outdir", str(pdf.parent), str(sample)], timeout=timeout)
     if not pdf.exists():

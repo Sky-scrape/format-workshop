@@ -62,7 +62,7 @@ def measure(path, anchor=None):
     readable = 0
 
     for pno, page in enumerate(doc):
-        ph = page.rect.height
+        page_h = page.rect.height
         for blk in page.get_text("dict").get("blocks", []):
             if blk.get("type") != 0:
                 continue
@@ -71,7 +71,7 @@ def measure(path, anchor=None):
                 # （页码、页眉线），整页 bbox 一并累进会把 text_width_mm 撑宽
                 # 数十毫米。排除整体落在每页上下 10% 带内的行。
                 bb = line.get("bbox")
-                if bb and (bb[3] > 0.10 * ph and bb[1] < 0.90 * ph):
+                if bb and (bb[3] > 0.10 * page_h and bb[1] < 0.90 * page_h):
                     x0, x1 = min(x0, bb[0]), max(x1, bb[2])
                 txt = "".join(s.get("text", "") for s in line.get("spans", [])).strip()
                 sz = max((s["size"] for s in line.get("spans", [])), default=0)
@@ -240,7 +240,8 @@ def main():
         return
     s = summarize(metrics)
     if args.compare:
-        rules = json.load(open(args.compare, encoding="utf-8"))
+        with open(args.compare, encoding="utf-8") as fh:
+            rules = json.load(fh)
         print_compare(s, rules, compare(s, rules))
     print()
 

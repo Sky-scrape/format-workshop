@@ -1,6 +1,6 @@
 """文字白名单守卫：把「正文文字零改动」落成运行期可执行的判定。
 
-这份实现是从 tests/conftest.py 搬来的（F31 的「同一不变式只有一份实现」）。
+这份实现是从 tests/conftest.py 搬来的（「同一不变式只有一份实现」）。
 搬出来不是为了整理代码：判定要能在 pytest 之外复用（产物导出前自检、桌面端
 复核），留在夹具里就只有测试能调用，运行期反而没有守卫。
 
@@ -15,12 +15,21 @@
 """
 
 import re
+import zipfile
 from collections import Counter
 
-from docx import Document
 from docx.oxml.ns import qn
+from lxml import etree
 
 import text_norm
+import xmlsafe
+
+_W_BODY = qn("w:body")
+_W_P = qn("w:p")
+_W_TBL = qn("w:tbl")
+_W_TC = qn("w:tc")
+_W_SDT = qn("w:sdt")
+_W_T = qn("w:t")
 
 # 段首缩进只对这三类块允许删（N-01 段首＋N-08 的唯一落地处）。
 INDENT_LEADING_TYPES = {"body", "abstract", "keywords"}
@@ -29,7 +38,7 @@ FULLWIDTH_ALNUM = re.compile(r"[Ａ-Ｚａ-ｚ０-９]")
 HEADING_TYPES = {"heading1", "heading2", "heading3", "heading4"}
 CAPTION_TYPES = {"table_caption", "figure_caption"}
 
-# 编号前缀的合法形态（23 本规则库实有的体例，F43 全库矩阵补齐）：中文数字＋
+# 编号前缀的合法形态（23 本规则库实有的体例）：中文数字＋
 # 顿号（一、）、中文数字加括号（（一））、阿拉伯数字加括号（（1）——ciejournal/
 # jjgl/nkglpl 的三级体例）、中文数字＋空白分隔（「一　」——sjjj 的一级体例）、
 # 阿拉伯数字加点（1.／1.2.）。空白分隔形态要求分隔符处真有空白，否则「一带一路
@@ -55,7 +64,7 @@ REF_NUMBER_PREFIX = re.compile(
 def normalize(text, btype=""):
     """把该块类型下白名单允许的字符级归一抹平，剩下的差异才算真改动。
 
-    口径按块类型收紧（F31）：段首缩进空白只允许 body/abstract/keywords 删；
+    口径按块类型收紧：段首缩进空白只允许 body/abstract/keywords 删；
     标题允许抹编号前缀与留白（未编号节的标题文字整段来自规则集
     intro_title_text）；题注允许抹「表1/图2」前缀与两端空白（题注归一只改
     间隔）；文献条目允许抹编号前缀（N-07）。其余——包括全角↔半角、中文与
@@ -78,7 +87,7 @@ def normalize(text, btype=""):
         # 顺序也必须一致（中英标点 → 连续空格 → 中文空格）。
         s = text_norm.normalize(s, include_spaces=(btype == "body"))
     if btype in HEADING_TYPES:
-        # 先剥编号前缀、再塌留白（F43）：编号与标题之间的空白是分隔符
+        # 先剥编号前缀、再塌留白：编号与标题之间的空白是分隔符
         # （「一　文献综述」），先塌缩会把编号粘进标题，前缀就再也剥不下来；
         # 剥完剩下的空白才是版式，按原口径塌平。
         s = s.strip()
@@ -101,8 +110,8 @@ def content_of(text, btype, label=None):
     冒号要同时认半角——真实稿件里「内容摘要:」很常见，标签归一顺带把它改成
     全角，这是允许的，不该被判成改字。
 
-    label 是目标刊规则集 blocks[type].zh.label 的值（F43：与渲染器读同一
-    字段，守卫不硬编码标签样式——承诺④）。它整段替换源稿标签且可以不带冒号
+    label 是目标刊规则集 blocks[type].zh.label 的值（与渲染器读同一字段，
+    守卫不硬编码标签样式——承诺④）。它整段替换源稿标签且可以不带冒号
     （「【摘要】」「内容提要　」「关  键  词　」），冒号启发式够不着，所以
     前缀对得上时直接剥；对不上（源稿是投稿人自己的标签）时退回冒号口径。
 
@@ -145,7 +154,7 @@ def signature(text, btype, kw_sep=None, label=None):
     （`关键词分隔符归一`），所以按目标刊的分隔符口径拆成词条再比，词条
     本身逐字比（kw_sep 是目标刊 blocks:keywords/zh/separator 的值）。
 
-    标签块按目标刊规则集的 label 剥标签（F43，见 content_of）。
+    标签块按目标刊规则集的 label 剥标签（见 content_of）。
 
     参考文献条目剥掉编号前缀（见 normalize）：`[1]`→`〔1〕` 这类改写法属
     N-07 白名单，但条目正文必须逐字不变，所以只比前缀之后的部分。
@@ -169,7 +178,7 @@ FRAGMENT_TEXT_ACTIONS = {"段首缩进空格删除", "段尾空白删除", "全�
                          "正文连续空格压缩", "数字与中文间空格删除",
                          "中文标点半角转全角", "英文标点全角转半角"}
 
-# --citation 的豁免凭证（F39）：这两个动作会改写正文/条目文字，属产品唯一
+# --citation 的豁免凭证：这两个动作会改写正文/条目文字，属产品唯一
 # 越线开关。豁免以审计条目本身为准——条目存在且 rule 指对才豁免，改了字
 # 没记录、或 rule 指错位置的，一律仍按白名单外改动处理。
 CITATION_REWRITE_RULES = {
@@ -202,7 +211,7 @@ class DocumentTexts(dict):
 
 def _wtext(el):
     """元素子树里的全部 w:t（不含 w:delText 等非正文文字节点）。"""
-    return "".join(n.text or "" for n in el.iter(qn("w:t")))
+    return "".join(n.text or "" for n in el.iter(_W_T))
 
 
 def document_texts(path):
@@ -218,15 +227,23 @@ def document_texts(path):
     和 tests/conftest.py 的 body_texts 相比，只有 sdt 这一支是新增的：
     旧实现整槽跳过，内容控件里的正文等于没人守。
     """
-    doc = Document(str(path))
+    with zipfile.ZipFile(str(path)) as z:
+        data = xmlsafe.read_part(z, "word/document.xml")
+    xmlsafe.reject_dtd(data)
+    parser = etree.XMLParser(resolve_entities=False, no_network=True)
+    root = etree.fromstring(data, parser)
+    body = root.find(_W_BODY)
     out = DocumentTexts()
-    for i, child in enumerate(doc.element.body):
-        if child.tag == qn("w:p"):
+    if body is None:
+        return out
+    for i, child in enumerate(body):
+        tag = child.tag
+        if tag == _W_P:
             out[i] = _wtext(child)
-        elif child.tag == qn("w:tbl"):
-            cells = [_wtext(tc) for tc in child.iter(qn("w:tc"))]
+        elif tag == _W_TBL:
+            cells = [_wtext(tc) for tc in child.iter(_W_TC)]
             out[i] = "\x00".join(cells)
-        elif child.tag == qn("w:sdt"):
+        elif tag == _W_SDT:
             out[i] = _wtext(child)
             out.sdt_slots.add(i)
     return out

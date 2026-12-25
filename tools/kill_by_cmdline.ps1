@@ -10,12 +10,12 @@
 # Usage:
 #   kill_by_cmdline.ps1 -Pattern '<regex>' -Root '<project root>' [-Quiet] [-DryRun]
 #     -Pattern  'keepalive' | 'app\.py' | 'desktop\.py'. The shell pattern
-#               (D-04) is mandatory in the caller's list: desktop.py neither
+#               is mandatory in the caller's list: desktop.py neither
 #               listens on a port nor matches app\.py, so an unscoped stop
 #               left the shell running and upgrades/uninstalls could not
 #               replace {app}\python.
 #     -Root    mandatory path scope: only processes whose command line contains
-#              this path are considered (F48: a bare substring match used to
+#              this path are considered (a bare substring match would
 #              force-kill unrelated projects' python processes).
 #     -DryRun  report matching pids ("match <pid>") without killing anything.
 param(
@@ -36,7 +36,7 @@ $procs = @(Get-CimInstance Win32_Process |
 # No match: exit 2 with no output. The caller (app_ctl.stop) must report
 # "not found" honestly instead of treating empty output as success.
 # NOT exit 1: a ps1 that dies on a terminating error under -File also exits 1
-# with empty stdout (APPCTLHON), so 1 cannot tell "no match" from "the script
+# with empty stdout, so 1 cannot tell "no match" from "the script
 # itself failed". 2 is set only on this explicit no-match path.
 if ($procs.Count -eq 0) { exit 2 }
 

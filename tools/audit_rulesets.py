@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -50,8 +49,8 @@ MEASURED_MARKERS = ("实测", "measured", "成品", "实物")
 INFERRED_MARKERS = ("推定", "inferred")
 
 # headings 的已知键（levelN 按「level+数字」通配）。规则集里出现未知键一律
-# warning：键写错了没有任何效果，死键与拼写漂移就是这么混进来的（F60，
-# intro_numbered 无消费者存活了六轮体检）。新键入数据时同步补这里。
+# warning：键写错了没有任何效果，死键与拼写漂移就是这么混进来的（像
+# intro_numbered 这类没有消费者的键能长期存留）。新键入数据时同步补这里。
 KNOWN_HEADINGS_KEYS = {
     "numbering", "max_level", "levels", "unnumbered_sections",
     "intro_title_text", "intro_number", "rules", "numbered",
@@ -83,37 +82,20 @@ def check_known_keys(rules):
     return warnings
 
 
-def walk_sizes(node, path=()):
-    """产出 (路径, 值) —— 只含字号类字段。"""
+def _walk_size_fields(node, path=()):
+    """产出 (路径, 值) —— 只含字号类字段，数值与字符串都在内。"""
     if isinstance(node, dict):
         for k, v in node.items():
             if k in ("measured", "measured_raw", "size_pt_raw"):
                 continue                    # 实测原值只作证据保留，不参与刻度检查
-            if k in SIZE_KEYS and isinstance(v, (int, float)) and not isinstance(v, bool):
-                yield path + (k,), float(v)
-            else:
-                yield from walk_sizes(v, path + (k,))
-    elif isinstance(node, list):
-        for i, v in enumerate(node):
-            yield from walk_sizes(v, path + (i,))
-
-
-def walk_string_sizes(node, path=()):
-    """产出 (路径, 字符串值) —— 命中 SIZE_KEYS 但值是字符串的字段。
-
-    这类值既不参与刻度检查也没法归整，静默跳过等于假装没看见，必须点名报警。
-    """
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if k in ("measured", "measured_raw", "size_pt_raw"):
-                continue
-            if k in SIZE_KEYS and isinstance(v, str):
+            if k in SIZE_KEYS and isinstance(v, (str, int, float)) \
+                    and not isinstance(v, bool):
                 yield path + (k,), v
             else:
-                yield from walk_string_sizes(v, path + (k,))
+                yield from _walk_size_fields(v, path + (k,))
     elif isinstance(node, list):
         for i, v in enumerate(node):
-            yield from walk_string_sizes(v, path + (i,))
+            yield from _walk_size_fields(v, path + (i,))
 
 
 def get_path(node, path):
@@ -157,14 +139,14 @@ def size_provenance(rules, path):
 def audit_one(path: Path):
     rules = json.loads(path.read_text(encoding="utf-8"))
     jid = rules["journal"]["id"]
-    typo = rules.get("typography", {})
     ver = rules.get("verification", {})
 
-    sizes = list(walk_sizes({k: rules.get(k) for k in
-                             ("typography", "headings", "tables", "figures", "numbering")}))
-    str_sizes = [(".".join(str(p) for p in sp), v) for sp, v in
-                 walk_string_sizes({k: rules.get(k) for k in
-                                    ("typography", "headings", "tables", "figures", "numbering")})]
+    size_fields = list(_walk_size_fields(
+        {k: rules.get(k) for k in ("typography", "headings", "tables", "figures", "numbering")}))
+    sizes = [(sp, float(v)) for sp, v in size_fields if not isinstance(v, str)]
+    # 字符串字号既不参与刻度检查也没法归整，静默跳过等于假装没看见，必须点名报警。
+    str_sizes = [(".".join(str(p) for p in sp), v) for sp, v in size_fields
+                 if isinstance(v, str)]
     off_grid = []
     prov = {"official": 0, "official+measured": 0, "measured": 0,
             "inferred": 0, "unknown": 0}

@@ -23,8 +23,9 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import ai_assist  # noqa: E402  同目录模块，AI 不可用时内部自行降级
-import xmlsafe  # noqa: E402  同目录模块
+import ai_assist  # 同目录模块，AI 不可用时内部自行降级
+from docx_fmt import SDT_MAX_DEPTH, sdt_blocks as _sdt_blocks
+import xmlsafe  # 同目录模块
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
@@ -91,7 +92,6 @@ PAT = {
     "appendix": re.compile(r"^(在线)?附\s*录"),
     "en_abstract": re.compile(r"^Abstract\s*[:：]", re.I),
     "en_keywords": re.compile(r"^Key\s*words?\s*[:：]", re.I),
-    "en_section": re.compile(r"^(Abstract|Key\s*words|参考文献|References)", re.I),
 }
 
 YEAR = re.compile(r"(19|20)\d{2}")
@@ -132,8 +132,8 @@ def looks_like_ref(text):
 def para_text(p):
     """段落聚合文本；w:txbxContent（文本框）子树不计。
 
-    文本框文字不属于段落：混进来会污染标题/摘要/表格题注这些分类判据
-    （F24），而文本框对象本身原样保留、不参与分类与改写。mc:AlternateContent
+    文本框文字不属于段落：混进来会污染标题/摘要/表格题注这些分类判据，
+    而文本框对象本身原样保留、不参与分类与改写。mc:AlternateContent
     的 Choice/Fallback 双份同文都在各自的 txbxContent 里，一并排除。
     """
     parts = []
@@ -141,7 +141,7 @@ def para_text(p):
     def walk(node, depth=1):
         if depth > XML_MAX_DEPTH:
             # DEPTHCAP：parse() 入口已先整树把关，正常到不了这里；
-            # 兜住绕过入口直接拿深树调本函数的路径（F2-2）
+            # 兜住绕过入口直接拿深树调本函数的路径
             raise ValueError(f"段落 XML 嵌套超过 {XML_MAX_DEPTH} 层，疑似异常文档，已拒收")
         for child in node:
             if child.tag == W + "txbxContent":
@@ -208,7 +208,7 @@ def scan_fields(p):
 
     def walk(node, depth=1):
         if depth > XML_MAX_DEPTH:
-            # DEPTHCAP：与 para_text 同口径（F2-2），入口闸之外的兜底
+            # DEPTHCAP：与 para_text 同口径，入口闸之外的兜底
             raise ValueError(f"段落 XML 嵌套超过 {XML_MAX_DEPTH} 层，疑似异常文档，已拒收")
         for child in node:
             tag = child.tag
@@ -406,8 +406,6 @@ def detect_arabic_level(children):
             has_cn1 = True
         if PAT["h4"].match(t):
             has_arabic3 = True
-        if PAT["h2_num"].match(t):
-            has_h2num = True
     if has_cn2:
         return 3, True, 4
     if not has_cn1:
@@ -453,55 +451,13 @@ def has_drawing(p):
     return False
 
 
-# sdt 嵌套下钻的深度上限（SDTCAP）：真实文档的内容控件嵌到不了这个层数；
-# 恶意/异常 docx 的超长嵌套链此前会让递归下钻打穿（RecursionError，批六
-# F24 验证 depth=60 链可复现——解析器整篇崩掉）。到顶后不再下钻，整个深层
-# 子树按「一个未识别结构」计数进 unsupported_content_blocks，对象原样保留，
-# 解析汇总必须能看见这笔账。
-SDT_MAX_DEPTH = 8
-
-
 # XML 嵌套深度上限（DEPTHCAP）：para_text / scan_fields 的子树递归没有
-# SDTCAP 那样的下钻限制（F2-2），普通段落里 2000 层嵌套的 w:r 链会把
+# SDTCAP 那样的下钻限制，普通段落里 2000 层嵌套的 w:r 链会把
 # Python 递归打穿 RecursionError——解析器整篇崩掉。真实文档的段落/单元格
 # 子树（嵌套表格、文本框、多层 OMML 公式）远到不了这个数：两个 walk 各自
-# 带同口径深度计数，超限拒收。整树级不限——sdt 链的深度由 SDTCAP 单独
-# 管（超深内容控件计数进 unsupported，对象原样保留），文档其余部分照常解析。
+# 带同口径深度计数，超限拒收。整树级不限——sdt 链的深度由 SDTCAP（见 docx_fmt.SDT_MAX_DEPTH）
+# 单独管（超深内容控件计数进 unsupported，对象原样保留），文档其余部分照常解析。
 XML_MAX_DEPTH = 100
-
-
-def _sdt_blocks(content, depth=1):
-    """sdtContent 递归下钻：返回（可处理块元素列表, 未识别叶节点数）。
-
-    depth 是当前内容控件的嵌套层数（顶层 sdt 为 1，SDTCAP）：超过
-    SDT_MAX_DEPTH 的更深 w:sdt 不再下钻，整体计 1 个未识别结构。
-
-    w:p / w:tbl 直接收进块列表；内嵌 w:sdt 继续下钻，其块按文档序并入同一
-    列表（SDTNEST：批五只下钻一层，外层有直接段落时内嵌 sdt 的段落既不进
-    IR 也不计数，深层内容控件里的正文被无声丢掉）；其余子节点是不认识的
-    叶节点，逐个计数。一个块都没取到、也没有未识别节点（空内容控件）时
-    计 1——整块没有可处理段落/表格的对象要报出来（F24 口径，原样保留）。
-
-    渲染端 render_from_ir._sdt_blocks 必须与这里保持同一展开顺序与同一深度
-    上限：IR 的 sdt_pos 是槽位内序，两边顺序不一致渲染就套错段。
-    """
-    blocks, unknown = [], 0
-    for e in (list(content) if content is not None else []):
-        if e.tag in (W + "p", W + "tbl"):
-            blocks.append(e)
-        elif e.tag == W + "sdt":
-            if depth >= SDT_MAX_DEPTH:
-                unknown += 1
-                continue
-            sub_blocks, sub_unknown = _sdt_blocks(e.find(W + "sdtContent"),
-                                                  depth + 1)
-            blocks.extend(sub_blocks)
-            unknown += sub_unknown
-        else:
-            unknown += 1
-    if not blocks and not unknown:
-        unknown = 1
-    return blocks, unknown
 
 
 def bind_captions(blocks):
@@ -510,9 +466,6 @@ def bind_captions(blocks):
     反例（真实存在）：「表1报告了主要变量的描述性统计结果。……」是正文引用句，
     以「表1」开头却位于正文中间，不是表题。
     """
-    is_cap_table = re.compile(r"^表\s*\d+")
-    is_cap_figure = re.compile(r"^图\s*\d+")
-
     def short_cap(block, pat):
         return (block["type"] == "body" and block["text"]
                 and pat.match(block["text"]) and len(block["text"]) <= MAX_HEADING_LEN
@@ -521,7 +474,7 @@ def bind_captions(blocks):
     for i, b in enumerate(blocks):
         if b["type"] == "table":
             for j in range(i - 1, max(i - 4, -1), -1):
-                if short_cap(blocks[j], is_cap_table):
+                if short_cap(blocks[j], PAT["table_caption"]):
                     blocks[j]["type"] = "table_caption"
                     b["caption"] = blocks[j]["text"]
                     break
@@ -530,7 +483,7 @@ def bind_captions(blocks):
                     break
         elif b["type"] == "figure":
             for j in range(i + 1, min(i + 3, len(blocks))):
-                if short_cap(blocks[j], is_cap_figure):
+                if short_cap(blocks[j], PAT["figure_caption"]):
                     blocks[j]["type"] = "figure_caption"
                     b["caption"] = blocks[j]["text"]
                     break
@@ -579,7 +532,7 @@ def apply_ai(blocks, cfg, log=None):
     if not cands:
         return {"used": False, "reason": "规则已给出确定判断，无需补漏"}
 
-    # trace（F50）：截断情况随返回值落进 ir["ai"]，审计 JSON 有留痕，
+    # trace：截断情况随返回值落进 ir["ai"]，审计 JSON 有留痕，
     # 不能只留在 stdout 日志行里
     ai_trace = {}
     prop = ai_assist.propose_types(blocks, cands, cfg, log=log, trace=ai_trace)
@@ -650,8 +603,8 @@ def apply_ai(blocks, cfg, log=None):
 
 
 def parse(path, ai_cfg=None):
-    z = zipfile.ZipFile(path)
-    doc = xmlsafe.fromstring(xmlsafe.read_part(z, "word/document.xml"))
+    with zipfile.ZipFile(path) as z:
+        doc = xmlsafe.fromstring(xmlsafe.read_part(z, "word/document.xml"))
     body = doc.find(W + "body")
 
     blocks = []
@@ -661,7 +614,7 @@ def parse(path, ai_cfg=None):
 
     def emit(block, el=None):
         if sdt_pos is not None:
-            block["sdt_pos"] = sdt_pos    # sdt 内容块：同槽内的序号（F24）
+            block["sdt_pos"] = sdt_pos    # sdt 内容块：同槽内的序号
         # 域随块一起进 IR：重建端要靠它判断「这块的文字归 EndNote 所有，
         # 本工具不动」，报告也要靠它把「本文档含 N 个域」说清楚
         if el is not None:
@@ -675,9 +628,9 @@ def parse(path, ai_cfg=None):
     # 子元素也占一个号。消费端（render_from_ir / anonymize / apply_details）
     # 一律按 body 子元素位置定位，生产端只数 w:p/w:tbl 的话，body 里一旦
     # 出现位于块元素之前的书签等元素，双方就整体错位——套版错段、改错正文、
-    # 匿名路径漏删（F08）。sdt 内容控件也占自己的槽号；其内的 w:p/w:tbl
+    # 匿名路径漏删。sdt 内容控件也占自己的槽号；其内的 w:p/w:tbl
     # 递归下钻（内嵌 sdt 继续展开直到取尽段落/表格，SDTNEST）为块、共用该
-    # 槽号并带 sdt_pos 序号（F24）——不重新编号，按 body 子元素位置定位的
+    # 槽号并带 sdt_pos 序号——不重新编号，按 body 子元素位置定位的
     # 契约不破。取尽后仍不认识的叶节点与取空的内容控件记数进 IR，不让
     # 「这里没处理」变成静默。段落/表格内部的行内 sdt 文字已随段落文本
     # 处理，不算未处理块。
@@ -784,9 +737,7 @@ def parse(path, ai_cfg=None):
                         # 但作者显式套了 Heading 4 样式时以样式为准——那是作者
                         # 自己声明的层级，不能按文本编号再降一级。
                         level = paren_level
-                if level is None:
-                    btype, conf = "body", "low"
-                elif level == 3 and 2 not in seen_level:
+                if level is None or (level == 3 and 2 not in seen_level):
                     btype, conf = "body", "low"
                 else:
                     btype = f"heading{level}"
@@ -819,8 +770,8 @@ def parse(path, ai_cfg=None):
     if ai_cfg is None:
         ai_cfg = ai_assist.load_config()
     if ai_assist.available(ai_cfg):
-        # log 进解析 stdout（WEBLOG2）：截断、调用失败、采纳数不再静默；
-        # 截断数值另由 apply_ai 内部 trace 带回，落进 ir["ai"]（F50）。
+        # log 进解析 stdout：截断、调用失败、采纳数不再静默；
+        # 截断数值另由 apply_ai 内部 trace 带回，落进 ir["ai"]。
         trace = apply_ai(blocks, ai_cfg, log=print)
     bind_captions(blocks)
 
@@ -834,7 +785,7 @@ def parse(path, ai_cfg=None):
     }
     if unsupported_content:
         # 取尽段落/表格后仍不认识的内容控件结构（未识别的块级节点、取空的
-        # 内容控件）记数进 IR（F24/SDTNEST），渲染汇总据此提示，
+        # 内容控件）记数进 IR（SDTNEST），渲染汇总据此提示，
         # 不让「这里没处理」静默
         ir["unsupported_content_blocks"] = unsupported_content
     fstats = field_stats(blocks)
@@ -889,7 +840,7 @@ def main():
 
     low = [b for b in ir["blocks"] if b.get("confidence") == "low"]
     if low:
-        print(f"\n-- 存疑（可能漏判的标题） --")
+        print("\n-- 存疑（可能漏判的标题） --")
         for b in low[:10]:
             print(f"  {b['text'][:50]}")
 
