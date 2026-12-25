@@ -258,6 +258,133 @@ body.has-statusbar .sticky-submit{bottom:36px}
 .audit-diff ins{color:var(--accent);text-decoration:none;font-weight:500}
 @media(max-width:700px){.audit-row{grid-template-columns:1fr;gap:4px}}
 
+/* ── 桌面壳一屏呈现（仅 body.has-statusbar 生效，浏览器形态零影响） ── */
+html:has(body.has-statusbar),
+body.has-statusbar{height:100vh;overflow:hidden}
+body.has-statusbar{display:flex;flex-direction:column;padding-bottom:26px}
+body.has-statusbar .topbar{flex:0 0 auto}
+body.has-statusbar .main-content{flex:1 1 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+/* 首页与工作台：去掉 min-height:650px/600px，最小窗 980×640 也零整页滚动 */
+body.has-statusbar .home-shell,
+body.has-statusbar .workspace-shell{height:100%;min-height:0;overflow:hidden}
+body.has-statusbar .workspace-shell{padding:14px 24px 12px}
+body.has-statusbar .workspace-heading{margin-bottom:10px}
+body.has-statusbar .workbench{flex:1 1 auto;min-height:0;overflow:hidden}
+body.has-statusbar .workbench>.panel{overflow-y:auto;scrollbar-width:thin;scrollbar-color:#c7d5ce transparent}
+/* 细滚动条统一 */
+body.has-statusbar .details-scroll,
+body.has-statusbar .hist-table-wrap,
+body.has-statusbar .rules-grid,
+body.has-statusbar .diff-table-wrap,
+body.has-statusbar .set-shell,
+body.has-statusbar .nj-shell,
+body.has-statusbar .dr-shell,
+body.has-statusbar .query-shell,
+body.has-statusbar .mx-shell,
+body.has-statusbar .audit-list{scrollbar-width:thin;scrollbar-color:#c7d5ce transparent}
+
+/* 结果页一屏化：紧凑顶栏/下载/换刊条，报告主区占满剩余高度内部滚动 */
+body.has-statusbar .result-shell{height:100%;min-height:0;width:100%;max-width:1480px;padding:8px 20px 6px;display:flex;flex-direction:column;gap:6px;overflow:hidden}
+body.has-statusbar .result-hero{flex:0 0 auto;padding:7px 14px;margin-bottom:0;gap:10px;border-radius:10px;flex-wrap:nowrap}
+body.has-statusbar .success-mark{width:26px;height:26px;box-shadow:none;flex:none}
+body.has-statusbar .success-mark svg{width:14px;height:14px}
+body.has-statusbar .result-hero>div:nth-child(2){min-width:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;overflow:hidden}
+body.has-statusbar .result-hero h1{font-size:var(--fs-title);margin:0;white-space:nowrap}
+body.has-statusbar .result-hero p{font-size:var(--fs-aux);margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.has-statusbar .result-tags{margin-top:0;gap:4px}
+body.has-statusbar .result-tags .tag{padding:1px 6px;font-size:var(--fs-aux);line-height:1.4}
+body.has-statusbar .result-stats{display:flex;flex:none}
+body.has-statusbar .result-stats .stat{padding:0 10px}
+body.has-statusbar .result-stats .stat strong{font-size:var(--fs-body);line-height:1.1}
+body.has-statusbar .result-stats .stat span{font-size:var(--fs-aux)}
+body.has-statusbar .download-panel.result-dl{flex:0 0 auto;padding:6px 10px;margin-bottom:0;border-radius:10px;display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
+body.has-statusbar .result-dl-head{margin:0!important;flex:none;display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+body.has-statusbar .result-dl-head>div:first-child{display:none}
+body.has-statusbar .result-dl-head .btn{min-height:28px;padding:3px 9px;font-size:var(--fs-aux);white-space:nowrap}
+body.has-statusbar .result-dl .downloads{flex:1 1 auto;min-width:0;display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto}
+body.has-statusbar .result-dl .download-card{flex:1 1 0;min-width:118px;padding:5px 8px;gap:6px;border-radius:7px}
+body.has-statusbar .result-dl .download-icon{width:22px;height:22px;border-radius:5px;flex:none}
+body.has-statusbar .result-dl .download-icon svg{width:13px;height:13px}
+body.has-statusbar .result-dl .download-text strong{font-size:var(--fs-aux);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.has-statusbar .result-dl .download-text span{display:none}
+body.has-statusbar .result-dl .download-arrow svg{width:11px;height:11px}
+body.has-statusbar .result-dl .privacy-note{display:none}
+body.has-statusbar .result-tools-bar{flex:0 0 auto;display:flex;align-items:center;gap:6px;flex-wrap:nowrap;overflow-x:auto;padding:5px 10px;margin:0!important;border-radius:10px}
+body.has-statusbar .result-tools-bar>h2,
+body.has-statusbar .result-tools-bar>.result-tools-desc{display:none}
+body.has-statusbar .result-tools-bar #retryForm{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;flex:none}
+body.has-statusbar .result-tools-bar .result-tools-links{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;margin-top:0!important;flex:none}
+body.has-statusbar .result-tools-bar select{height:28px;font-size:var(--fs-aux);padding:0 6px;border:1px solid var(--line);border-radius:7px;max-width:170px}
+body.has-statusbar .result-tools-bar .jp-inline{min-width:135px;max-width:180px}
+body.has-statusbar .result-tools-bar .jp-inline-btn{height:28px;font-size:var(--fs-aux);padding:0 8px}
+body.has-statusbar .result-tools-bar .btn{min-height:28px;padding:3px 9px;font-size:var(--fs-aux);white-space:nowrap}
+body.has-statusbar .result-tools-sep{width:1px;height:16px;background:var(--line);flex:none}
+body.has-statusbar .result-aux-fold{flex:0 0 auto;margin:0!important;padding:4px 12px!important;border-radius:9px}
+body.has-statusbar .result-aux-fold>summary{font-size:var(--fs-aux)!important;cursor:pointer;line-height:1.4}
+body.has-statusbar .result-aux-fold>summary .btn{min-height:24px;padding:2px 8px;font-size:var(--fs-aux)}
+body.has-statusbar .result-aux-fold[open]{max-height:180px;overflow-y:auto}
+body.has-statusbar .report-card{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden;border-radius:10px}
+body.has-statusbar .report-head{flex:0 0 auto;padding:6px 14px 0}
+body.has-statusbar .report-title{margin-bottom:4px}
+body.has-statusbar .report-title h2{font-size:var(--fs-aux)}
+body.has-statusbar .tabs{gap:16px}
+body.has-statusbar .tab{padding-bottom:6px;font-size:var(--fs-aux)}
+body.has-statusbar .report-card .pane.on{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+body.has-statusbar .report-card .pane.on iframe{flex:1 1 auto;width:100%;height:100%!important;min-height:0}
+body.has-statusbar #auditNativePane .audit-native{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:8px 12px 8px}
+body.has-statusbar #auditNativePane .audit-toolbar{flex:0 0 auto;margin-bottom:6px}
+body.has-statusbar #auditNativeRejectForm{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+body.has-statusbar #auditNativeList{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto}
+body.has-statusbar .audit-rej-bar{flex:0 0 auto;margin-top:6px!important}
+body.has-statusbar .result-bottom{flex:0 0 auto;margin-top:0;gap:10px}
+body.has-statusbar .result-bottom p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--fs-aux)}
+body.has-statusbar .result-bottom .btn{min-height:26px;padding:2px 10px;font-size:var(--fs-aux);flex:none}
+@media(max-width:1080px){body.has-statusbar .result-stats{display:none}body.has-statusbar .result-tags{display:none}}
+
+/* 补录页一屏化：顶部头与提示紧凑，表单主体内部滚动，提交条固定在可视底部 */
+body.has-statusbar .fill-shell{height:100%;min-height:0;width:100%;max-width:1440px;padding:10px 24px 10px;display:flex;flex-direction:column;overflow:hidden}
+body.has-statusbar .fill-head{flex:0 0 auto;margin-bottom:8px;align-items:center}
+body.has-statusbar .fill-head h1{font-size:var(--fs-head);margin:0 0 2px}
+body.has-statusbar .fill-head p{font-size:var(--fs-aux)}
+body.has-statusbar .fill-shell>.warn-box,
+body.has-statusbar .fill-shell>.skip-box{flex:0 0 auto;margin:0 0 6px;padding:6px 11px;max-height:60px;overflow-y:auto;line-height:1.55}
+body.has-statusbar .fill-shell>section.card{flex:0 0 auto;margin-bottom:8px!important;padding:9px 14px;max-height:76px;overflow-y:auto}
+body.has-statusbar #fillForm{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+body.has-statusbar .details-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding-right:4px}
+body.has-statusbar .details-scroll .fill-grid{margin-bottom:10px}
+body.has-statusbar #fillForm .sticky-submit{flex:0 0 auto;position:static;margin-top:8px;padding:9px 16px;border-radius:11px;box-shadow:none}
+body.has-statusbar #fillForm .sticky-submit .btn{min-height:36px;padding:6px 16px}
+
+/* 历史页、期刊库、差异页：固定头/工具栏，表体/网格内部滚动 */
+body.has-statusbar .hist-shell{height:100%;min-height:0;width:100%;max-width:1400px;padding:14px 24px 12px;display:flex;flex-direction:column;overflow:hidden}
+body.has-statusbar .hist-head{flex:0 0 auto;margin-bottom:10px;padding-bottom:10px}
+body.has-statusbar .hist-bar{flex:0 0 auto;margin-bottom:10px}
+body.has-statusbar .hist-table-wrap{flex:1 1 auto;min-height:0;overflow:auto}
+body.has-statusbar .hist-table thead th{position:sticky;top:0;z-index:2;background:var(--soft)}
+
+body.has-statusbar .rules-shell{height:100%;min-height:0;width:100%;max-width:1420px;padding:12px 24px 12px;display:flex;flex-direction:column;overflow:hidden}
+body.has-statusbar .rules-shell>.subtabs{flex:0 0 auto;margin-bottom:8px;padding-bottom:8px}
+body.has-statusbar .rules-head{flex:0 0 auto;margin-bottom:10px;padding-bottom:10px}
+body.has-statusbar .rules-shell>.rcard{flex:0 0 auto;max-height:110px;overflow-y:auto;margin-bottom:10px}
+body.has-statusbar .rules-grid{flex:1 1 auto;min-height:0;overflow-y:auto;align-content:start;padding-right:4px}
+
+body.has-statusbar .diff-shell{height:100%;min-height:0;width:100%;max-width:1200px;padding:12px 24px 12px;display:flex;flex-direction:column;overflow:hidden}
+body.has-statusbar .diff-head{flex:0 0 auto;margin-bottom:8px;padding-bottom:8px}
+body.has-statusbar .diff-table-wrap{flex:1 1 auto;min-height:0;overflow:auto}
+body.has-statusbar .diff-table th{position:sticky;top:0;z-index:2;padding:7px 12px;font-size:var(--fs-aux)}
+body.has-statusbar .diff-table td{padding:6px 12px;font-size:var(--fs-aux);line-height:1.45}
+body.has-statusbar .diff-shell .handoff{flex:0 0 auto;margin-top:8px;padding:8px 12px;max-height:76px;overflow-y:auto}
+body.has-statusbar .diff-actions{flex:0 0 auto;margin-top:8px}
+
+/* 设置 / 查询 / 多刊预体检 / 新增刊 / 草稿页：锁外层，内滚动 */
+body.has-statusbar .set-shell,
+body.has-statusbar .nj-shell,
+body.has-statusbar .dr-shell,
+body.has-statusbar .query-shell,
+body.has-statusbar .mx-shell{height:100%;min-height:0;width:100%;padding:14px 24px 18px;overflow-y:auto}
+body.has-statusbar .query-shell{max-width:1460px}
+body.has-statusbar .mx-shell{max-width:1420px}
+
 /* ── 深色模式（:root[data-theme="dark"]） ──────────────────────── */
 :root[data-theme="dark"]{
   --bg:#111716;--surface:#18211f;--soft:#1e2926;--ink:#e7f0ed;--ink2:#b7c9c2;--ink3:#8da39b;

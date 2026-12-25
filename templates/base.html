@@ -12,6 +12,7 @@
 {% block style %}{% endblock %}
 </head>
 <body>
+<script>(function(){try{if(sessionStorage.getItem('__paper_desktop')==='1'){document.body.classList.add('has-statusbar');}}catch(e){}})();</script>
 <header class="topbar">
   <a class="brand" href="/" aria-label="格式工坊首页">
     <span class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 3.5h9l3 3V20.5H6z"/><path d="M15 3.5v4h3M9 11h6M9 14.5h6M9 18h4"/></svg></span>
@@ -53,6 +54,7 @@
     setTimeout(poll, 100);
   }
   function enableShellUI(){
+    try{sessionStorage.setItem('__paper_desktop','1');}catch(e){}
     document.body.classList.add('has-statusbar');
     window.__shellReady = true;
     window.dispatchEvent(new CustomEvent('shell:ready'));

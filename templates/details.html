@@ -125,6 +125,7 @@ font-size:var(--fs-aux);color:#6b5a33;line-height:1.9;margin:0 0 14px}
     {# 换刊补录时把目标刊带回 POST；meta 要等渲染成功才改写 #}
     <input type="hidden" name="journal" value="{{ meta.journal }}">
     <input type="hidden" name="prog_token" id="renderProgToken" value="">
+    <div class="details-scroll">
     <div class="fill-grid">
       <section class="card">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
@@ -294,6 +295,7 @@ font-size:var(--fs-aux);color:#6b5a33;line-height:1.9;margin:0 0 14px}
       <span>记住这些身份信息，下次自动预填（可选，保存在本机；不存摘要、标题、基金与身份证号）</span>
     </label>
     {% endif %}
+    </div>
 
     <div class="sticky-submit">
       <div class="sticky-meta{% if blocking %} warn{% endif %}" id="stickyMeta">

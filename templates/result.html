@@ -15,8 +15,8 @@
     </div>
   </section>
 
-  <section class="panel download-panel">
-    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+  <section class="panel download-panel result-dl">
+    <div class="result-dl-head" style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px">
       <div><h2>获取交付文件</h2><p style="margin:2px 0 0">成品与报告同源生成，报告记录与实际改动一一对应{% if meta.created %}<i class="sep"></i>生成于 {{ meta.created }}{% endif %}</p></div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <a class="btn btn-sm" id="exportBundleBtn" href="/job/{{ job }}/download/bundle" download>一键打包导出全部文件</a>
@@ -53,14 +53,14 @@
     {% endif %}
   </section>
 
-  <section class="panel download-panel" style="margin-bottom:18px">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-      <div><h2>本机排版视觉抽检（可选）</h2><p style="margin:2px 0 0">借本机 Word / WPS 或 LibreOffice 渲染成品前两页缩略图，所见即所得核对首页与版心（纯本地，不上传）</p></div>
+  <details class="panel download-panel result-aux-fold" style="margin-bottom:18px" open>
+    <summary style="cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <div><h2 style="display:inline;margin:0">本机排版视觉抽检（可选）</h2><span style="margin-left:8px;font-size:var(--fs-aux);color:var(--ink3)">借本机 Word / WPS 或 LibreOffice 渲染成品前两页缩略图（纯本地，不上传）</span></div>
       <button class="btn btn-light btn-sm" type="button" id="visualPreviewBtn">生成首页排版预览</button>
-    </div>
+    </summary>
     <div id="visualPreviewMsg" style="font-size:var(--fs-aux);color:var(--ink3);margin-top:8px" hidden></div>
     <div class="preview-grid" id="visualPreviewGrid" hidden></div>
-  </section>
+  </details>
 
   <section class="report-card">
     <div class="report-head"><div class="report-title"><h2>核对投稿体检与改动记录</h2><div style="display:flex;gap:14px;align-items:center"><button type="button" id="printReportBtn" style="background:none;border:0;padding:0;color:var(--ink2);font-size:var(--fs-aux);cursor:pointer">打印当前报告</button><a id="openReport" href="/job/{{ job }}/triage.html" target="_blank" rel="noopener">在新窗口打开 ↗</a></div></div><div class="tabs" role="tablist"><button class="tab on" type="button" role="tab" aria-selected="true" data-pane="triagePane" data-url="/job/{{ job }}/triage.html">投稿体检</button><button class="tab" type="button" role="tab" aria-selected="false" data-pane="auditPane" data-url="/job/{{ job }}/audit.html">审计报告<i class="sep"></i>{{ meta.audit_total }} 条</button>{% if audit_preview and audit_preview['items'] %}<button class="tab" type="button" role="tab" aria-selected="false" data-pane="auditNativePane" data-url="/job/{{ job }}/audit.html">改动速览（可筛选）</button>{% endif %}{% if has_preflight %}<button class="tab" type="button" role="tab" aria-selected="false" data-pane="preflightPane" data-url="/job/{{ job }}/preflight.html">输入稿体检</button>{% endif %}</div></div>
@@ -68,7 +68,7 @@
   </section>
 
   {% if ai_on %}
-  <details class="panel download-panel" id="aiQaPanel" style="margin-top:18px">
+  <details class="panel download-panel result-aux-fold" id="aiQaPanel" style="margin-top:18px">
     <summary style="cursor:pointer;font-weight:600;font-size:var(--fs-title);list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px">
       <span>AI 深度质检与投稿顾问 <span style="font-weight:400;font-size:var(--fs-aux);color:var(--ink3);margin-left:6px">只读审查与草稿参考，绝不自动改写正文</span></span>
       <span style="font-size:var(--fs-aux);color:var(--accent);font-weight:400">点击展开 ▾</span>
@@ -90,15 +90,16 @@
   </details>
   {% endif %}
 
-  <section class="panel download-panel" style="margin-top:18px">
-    <h2>换刊 / 对比 / 补录</h2><p>同一份稿件不必重新上传：直接按另一本刊的规则再出一版，或先看看两本刊差在哪</p>
+  <section class="panel download-panel result-tools-bar" style="margin-top:18px">
+    <h2 style="margin:0 0 3px">换刊 / 对比 / 补录</h2><p class="result-tools-desc">同一份稿件不必重新上传：直接按另一本刊的规则再出一版，或先看看两本刊差在哪</p>
     <form method="post" action="/job/{{ job }}/switch_journal" id="retryForm" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
       <select name="journal" class="js-jpicker" aria-label="选择目标期刊">
         {% for j in journals %}<option value="{{ j.id }}" data-en="{{ j.en or '' }}" data-lang="{{ 'en' if j.lang == 'en' else 'zh' }}" {% if j.id == journal.id %}selected{% endif %}>{{ j.name }}</option>{% endfor %}
       </select>
       <button class="btn btn-light" type="submit">一键换刊重排<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 10h13M11 5l5 5-5 5"/></svg></button>
     </form>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
+    <span class="result-tools-sep" aria-hidden="true"></span>
+    <div class="result-tools-links" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
       <select id="diffTo" class="js-jpicker" aria-label="选择对比期刊">
         {% for j in journals %}<option value="{{ j.id }}" data-en="{{ j.en or '' }}" data-lang="{{ 'en' if j.lang == 'en' else 'zh' }}" {% if j.id == journal.id %}selected{% endif %}>{{ j.name }}</option>{% endfor %}
       </select>
@@ -166,8 +167,13 @@
   const vpBtn=document.getElementById('visualPreviewBtn');
   const vpMsg=document.getElementById('visualPreviewMsg');
   const vpGrid=document.getElementById('visualPreviewGrid');
+/* 桌面壳一屏模式默认折叠视觉抽检面板（保留按钮点击即展开）；浏览器模式保持原样展开 */
+  const vpFold=vpBtn&&vpBtn.closest('details.result-aux-fold');
+  if(vpFold&&document.body.classList.contains('has-statusbar'))vpFold.open=false;
+  window.addEventListener('shell:ready',()=>{if(vpFold&&!(vpGrid&&!vpGrid.hidden))vpFold.open=false;});
   if(vpBtn){
-    vpBtn.addEventListener('click',()=>{
+    vpBtn.addEventListener('click',e=>{
+      if(vpFold){e.preventDefault();vpFold.open=true;}
       vpBtn.disabled=true;
       vpBtn.textContent='正在本机渲染预览…';
       vpMsg.hidden=true;
@@ -205,7 +211,12 @@ const tabs=[...document.querySelectorAll('.tab')],openReport=document.getElement
 /* 报告与本页同源，直接量高度铺开，避免 iframe 内再套一条滚动条 */
 const isActivePane=f=>{const p=f&&f.closest('.pane');return !!(p&&p.classList.contains('on')&&!p.hidden)};
 const activeFrame=()=>document.querySelector('.pane.on iframe');
-const fit=f=>{if(!f||!isActivePane(f))return;try{const d=f.contentDocument;if(d&&d.documentElement){const h=Math.max(d.documentElement.scrollHeight,d.body?d.body.scrollHeight:0);if(h>0)f.style.height=(h+6)+'px'}}catch(e){}};
+const fit=f=>{
+  if(!f||!isActivePane(f))return;
+  if(document.body.classList.contains('has-statusbar')){f.style.height='100%';return;}
+  try{const d=f.contentDocument;if(d&&d.documentElement){const h=Math.max(d.documentElement.scrollHeight,d.body?d.body.scrollHeight:0);if(h>0)f.style.height=(h+6)+'px'}}catch(e){}
+};
+window.addEventListener('shell:ready',()=>{const f=activeFrame();if(f)f.style.height='100%';});
 /* 审计报告里的分组会展开/收起、搜索会过滤行，iframe 内容高度随之变化；
    不跟着重铺的话，操作一次就在报告内部多出一条滚动条。同源可控，仅对当前
    激活 tab 的子文档 body 挂 ResizeObserver，避免触碰隐藏的 lazy iframe。 */
